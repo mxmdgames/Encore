@@ -247,7 +247,7 @@ export function mergeEvents(a, b) {
   };
 }
 
-const SOURCE_RANK = { Songkick: 0, Dice: 1, Ticketmaster: 2, StubHub: 3, JamBase: 4, Eventbrite: 5 };
+const SOURCE_RANK = { Songkick: 0, Dice: 1, Ticketmaster: 2, TicketWeb: 2, StubHub: 3, JamBase: 4, Eventbrite: 5 };
 
 const venueTokens = (v) =>
   isPlaceholderVenue(v) ? new Set()

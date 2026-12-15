@@ -50,12 +50,15 @@ export const REMOVED_TOKENS = [
   "jambase_festivals", "jambase_suburbs", "allNotCovered",
 ];
 
-// Exactly the six wired lanes, in fan-out order. Both LANES tables
-// (observability allowlist, adapters dispatch) and every counter
-// registry lane enum must equal this — a seventh label with no
+// Exactly the wired lanes, in fan-out order (seven since TicketWeb
+// replaced the IP-blocked Ticketmaster lane in the client fanout,
+// 2026-12-15; ticketmaster dispatch remains for direct calls). Both
+// LANES tables (observability allowlist, adapters dispatch) and every
+// counter registry lane enum must equal this — a label with no
 // producer is a dead series (zz-dead-branches).
 export const SIX_LANES = [
   "songkick", "ticketmaster", "eventbrite", "stubhub", "jambase", "dice",
+  "ticketweb",
 ];
 
 // Exact, justified exceptions. Anything not listed here fails.
@@ -153,7 +156,7 @@ export function checkDeadBranches(files) {
         errors.push(
           `${rel}:${i + 1}: removed dead-branch token "${token}" ` +
           `(zz-dead-branches) — groupings derive from sourceStates, ` +
-          `lane labels are exactly the six wired lanes; re-adding ` +
+          `lane labels are exactly the wired lanes; re-adding ` +
           `requires a real consumer and a scoped allowlist entry in ` +
           `scripts/check-dead-branches.mjs`);
       }
@@ -170,7 +173,7 @@ export function checkLanes(files, labels = COUNTER_LABELS) {
   const eqSix = (what, got) => {
     if (JSON.stringify(got) !== JSON.stringify(SIX_LANES))
       errors.push(
-        `${what}: LANES must be exactly the six wired lanes ` +
+        `${what}: LANES must be exactly the wired lanes ` +
         `[${SIX_LANES.join(", ")}], got [${(got ?? []).join(", ")}] ` +
         `— a label with no producer is a dead series (zz-dead-branches)`);
   };

@@ -255,6 +255,7 @@ export const EVENT_SOURCES = [
   ["stubhub", "StubHub"],
   ["jambase", "JamBase"],
   ["dice", "Dice"],
+  ["ticketweb", "TicketWeb"],
 ];
 
 // Scope-limit reasons + classification precedence live in
