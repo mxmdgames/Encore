@@ -4,7 +4,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 
-const t = (kind, title, artist = "A") => ({ kind, title, artist });
+const t = (kind, title, artist = "A") => ({
+  kind, title, artist,
+  audioUrl: kind === "full" ? `/api/sampler?stream=1&url=${title}` : "https://audio.example/p.m4a",
+  embedUrl: kind === "full" ? "https://w.soundcloud.com/player/?url=x" : null,
+});
+const embedOnly = (title, artist = "A") => ({
+  kind: "full", title, artist, audioUrl: null,
+  embedUrl: "https://w.soundcloud.com/player/?url=x", source: "SoundCloud",
+});
 
 test("full tracks first, stable order, preview twin dropped", () => {
   const out = orderFullFirst([
@@ -70,4 +78,29 @@ test("sprinkle: preview-only artists survive cap pressure in a round", () => {
     new Set(round.map((x) => x.artist)),
   );
   assert.equal(kinds(out), "FPPFPP");
+});
+
+test("embed-only SC full: preview twin kept, native full leads, embed last", () => {
+  const out = orderFullFirst([
+    t("preview", "Texas Sun"), embedOnly("Texas Sun"),
+    t("full", "Time (You and I)"), t("preview", "Maria"),
+  ]);
+  assert.deepEqual(out.map((x) => `${x.kind}:${x.title}:${x.audioUrl ? "native" : "embed"}`), [
+    "full:Time (You and I):native", "preview:Texas Sun:native",
+    "preview:Maria:native", "full:Texas Sun:embed",
+  ]);
+});
+
+test("embed-only SC full with no native full: previews lead, nobody dropped", () => {
+  const out = orderFullFirst([embedOnly("Drift"), t("preview", "Kiara"), embedOnly("Cycles")]);
+  assert.deepEqual(out.map((x) => x.title), ["Kiara", "Drift", "Cycles"]);
+  const mix = sprinkleMix([embedOnly("Drift"), t("preview", "Kiara")]);
+  assert.deepEqual(mix.map((x) => x.title), ["Kiara", "Drift"]);
+});
+
+test("sprinkle: embed-only fulls are not anchors, permutation preserved", () => {
+  const input = [t("full", "Native", "N"), embedOnly("Embed", "E"), t("preview", "Prev", "P")];
+  const out = sprinkleMix(input);
+  assert.equal(out[0].title, "Native");
+  assert.deepEqual(new Set(out), new Set(input));
 });

@@ -11,3 +11,8 @@ export function nextIndex(opts: {
   delta: number;
   repeat?: boolean;
 }): number;
+export function shouldSkipSilentEmbed(opts: {
+  source?: string;
+  confirmed: boolean;
+  hasNext: boolean;
+}): boolean;

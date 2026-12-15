@@ -102,7 +102,11 @@ import {
   recordDismissal,
   recordSignup,
 } from "./encore-updates.js";
-import { embedAdvanceDelayMs, nextIndex } from "./encore-player-chain.js";
+import {
+  embedAdvanceDelayMs,
+  nextIndex,
+  shouldSkipSilentEmbed,
+} from "./encore-player-chain.js";
 import {
   claimDisplayedArtists,
   samplerPrefetchAllowed,
@@ -2463,14 +2467,30 @@ export function App() {
     const key = currentTrack.key;
     const isSc = isProviderSource(currentTrack.source, "soundcloud");
     const t = setTimeout(() => {
-      setEmbedNeedsTapKey(key);
-      // SoundCloud silence is proven (no play event): stop claiming
-      // "Playing". Tapping inside the player fires play and flips
-      // state back. Bandcamp cannot confirm either way, so its
-      // state is left alone.
       const np = nowPlayingRef.current;
-      if (isSc && np?.playing && np.tracks[np.index]?.key === key)
-        setNowPlaying({ ...np, playing: false });
+      if (!np?.playing || np.tracks[np.index]?.key !== key) return;
+      // SoundCloud silence is proven (no play event): iOS blocks
+      // embed autoplay and encrypted-HLS-only tracks have no
+      // native stream, so this track will never sound on its own.
+      // With a next track queued, skip to it (disclosed) instead
+      // of stalling the playlist in silence; at queue end, surface
+      // the honest tap-inside-the-player state. Bandcamp cannot
+      // confirm either way and does autoplay, so it is left alone.
+      if (
+        shouldSkipSilentEmbed({
+          source: currentTrack.source,
+          confirmed: embedConfirmedKey === key,
+          hasNext: np.index + 1 < np.tracks.length || repeatQueueRef.current,
+        })
+      ) {
+        setPlayerNote(
+          `“${currentTrack.title}” wouldn't autoplay — skipped to the next track.`,
+        );
+        advance(1);
+        return;
+      }
+      setEmbedNeedsTapKey(key);
+      if (isSc) setNowPlaying({ ...np, playing: false });
     }, 3000);
     return () => clearTimeout(t);
   }, [nowPlaying?.playing, currentTrack?.key, currentTrack?.embedUrl, embedConfirmedKey]);

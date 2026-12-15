@@ -36,6 +36,23 @@ export function embedAdvanceDelayMs(track) {
 }
 
 /**
+ * A SoundCloud embed that never confirmed playback (iOS blocks
+ * cross-origin iframe autoplay; encrypted-HLS-only tracks have no
+ * native stream to fall back to) must not stall the queue in
+ * silence: when a next track exists, auto-skip to it. With no next
+ * track, stay and surface the honest tap-inside-the-player state.
+ * Bandcamp embeds cannot confirm either way and do autoplay, so
+ * they are never skipped on silence alone.
+ */
+export function shouldSkipSilentEmbed({ source, confirmed, hasNext }) {
+  return (
+    String(source ?? "").toLowerCase() === "soundcloud" &&
+    !confirmed &&
+    Boolean(hasNext)
+  );
+}
+
+/**
  * Next queue index for an advance step. Returns -1 when the queue
  * ends (caller stops, unless repeat wraps). Manual next/prev and
  * auto-advance share this so UI disabled-states stay truthful.
