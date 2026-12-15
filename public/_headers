@@ -8,7 +8,7 @@
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
-  Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), serial=(), bluetooth=(), geolocation=(self), autoplay=(self "https://www.youtube-nocookie.com"), fullscreen=(self "https://www.youtube-nocookie.com")
+  Permissions-Policy: camera=(), microphone=(), payment=(), usb=(), serial=(), bluetooth=(), geolocation=(self), autoplay=(self "https://www.youtube-nocookie.com" "https://w.soundcloud.com" "https://bandcamp.com"), fullscreen=(self "https://www.youtube-nocookie.com")
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Resource-Policy: same-site
   X-DNS-Prefetch-Control: off

@@ -25,6 +25,7 @@ Pause,
 Play,
 RefreshCw,
 Search,
+Share2,
 Shuffle,
 SkipBack,
 SkipForward,
@@ -89,6 +90,13 @@ import {
   unknownGenreCount,
 } from "./encore-genre.js";
 import {
+  decodeNightParams,
+  encodeNightLink,
+  mixCopy,
+  selectMixPool,
+} from "./encore-tonight.js";
+import { orderFullFirst } from "./encore-track-order.js";
+import {
   claimDisplayedArtists,
   samplerPrefetchAllowed,
   SAMPLER_PREFETCH_LIMIT,
@@ -121,6 +129,7 @@ interface Track {
   altSource: string | null;
   embedUrl: string | null;
   pageUrl: string;
+  event?: ConcertEvent;
 }
 
 function toTrack(a: AudioItem, artist: string, billingIndex: number): Track {
@@ -380,8 +389,9 @@ function presetRange(preset: DatePreset): { start: string | null; end: string | 
 // URL, including alt-stream twins) — never by title/album/duration, so
 // same-title covers by different artists both stay. Within one artist,
 // variant suffixes (remix/acoustic/radio edit/…) collapse to one slot.
-// Preview tracks only in the mix (uniform 30s taste per artist); full
-// SoundCloud/Bandcamp tracks live in each artist's own section.
+// Full SoundCloud/Bandcamp songs lead each artist's pool, iTunes
+// previews follow (Kim 2026-12-15 full-track priority); quota and
+// snake order unchanged, so round one hears full songs.
 function canonicalProviderId(source: string, id: string): string | null {
   const prefixed = /^(itunes|deezer):(\d+)$/.exec(id);
   if (prefixed) return `${prefixed[1]}:${prefixed[2]}`;
@@ -422,9 +432,11 @@ function buildLineupMix(results: LineupResult[]): Track[] {
   const quota = results.length <= 12 ? 3 : 2;
   const mix: Track[] = [];
   const pools = results.map((r, i) =>
-    playableTracks(
-      r.tracks.filter((t) => t.kind === "preview").map((t) => toTrack(t, r.artist, i)),
-      r.providers,
+    orderFullFirst(
+      playableTracks(
+        r.tracks.map((t) => toTrack(t, r.artist, i)),
+        r.providers,
+      ),
     ),
   );
   const seenProviderIds = new Set<string>(); // cross-artist identity
@@ -599,25 +611,62 @@ function announce(
 
 export function App() {
   const queryClient = useQueryClient();
-  const [place, setPlace] = useState<Place>(DEFAULT_PLACE);
-  const [placeNote, setPlaceNote] = useState<string>(
-    "Showing Phoenix, AZ. Tap the location pill to use your location or search a city.",
+  // Shareable night link: /?city=Phoenix&state=AZ&when=tonight&
+  // genre=Jazz&play=tonight opens that exact view (encore-tonight.js
+  // validates every field). Coords are the public city centroid.
+  const [nightLink] = useState(() =>
+    typeof window === "undefined"
+      ? null
+      : decodeNightParams(window.location.search),
   );
+  const [place, setPlace] = useState<Place>(() =>
+    nightLink?.city && nightLink.coords
+      ? {
+          city: nightLink.city,
+          state: nightLink.state,
+          label: nightLink.state
+            ? `${nightLink.city}, ${nightLink.state}`
+            : nightLink.city,
+          lat: nightLink.coords.lat,
+          lng: nightLink.coords.lng,
+        }
+      : DEFAULT_PLACE,
+  );
+  const [placeNote, setPlaceNote] = useState<string>(() =>
+    nightLink?.city
+      ? `Showing shows near ${nightLink.city}${nightLink.state ? `, ${nightLink.state}` : ""} from a shared link.`
+      : "Showing Phoenix, AZ. Tap the location pill to use your location or search a city.",
+  );
+  const [playIntent] = useState(() => Boolean(nightLink?.play));
   const [view, setView] = useState<"home" | "saved">("home");
   const [openEvent, setOpenEvent] = useState<ConcertEvent | null>(null);
-  const [datePreset, setDatePreset] = useState<DatePreset>("all");
-  const [customStart, setCustomStart] = useState("");
-  const [customEnd, setCustomEnd] = useState("");
-  const [maxPrice, setMaxPrice] = useState<number | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>(() =>
+    nightLink?.when && /^\d{4}-\d{2}-\d{2}$/.test(nightLink.when)
+      ? "custom"
+      : ((nightLink?.when as DatePreset | null) ?? "all"),
+  );
+  const [customStart, setCustomStart] = useState(() =>
+    nightLink?.when && /^\d{4}-\d{2}-\d{2}$/.test(nightLink.when)
+      ? nightLink.when
+      : "",
+  );
+  const [customEnd, setCustomEnd] = useState(() =>
+    nightLink?.when && /^\d{4}-\d{2}-\d{2}$/.test(nightLink.when)
+      ? nightLink.when
+      : "",
+  );
+  const [maxPrice, setMaxPrice] = useState<number | null>(
+    () => nightLink?.maxPrice ?? null,
+  );
   const [artistInput, setArtistInput] = useState("");
   const [artistQuery, setArtistQuery] = useState("");
   const [sort, setSort] = useState<"date" | "price">("date");
-  const [festivalsOnly, setFestivalsOnly] = useState(false);
+  const [festivalsOnly, setFestivalsOnly] = useState(() => Boolean(nightLink?.festivalsOnly));
   const [includeNoPrice, setIncludeNoPrice] = useState(false);
   // Genre filter: multi-select canonical genres derived dynamically
   // from resolved artist meta (encore-genre.js); unknown-genre shows
   // hide while active unless includeUnknownGenre (price honesty twin).
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [selectedGenres, setSelectedGenres] = useState<string[]>(() => nightLink?.genres ?? []);
   const [includeUnknownGenre, setIncludeUnknownGenre] = useState(false);
   const [genreChecking, setGenreChecking] = useState(false);
   const [refreshGen, setRefreshGen] = useState(0);
@@ -680,6 +729,25 @@ export function App() {
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationCandidates, setLocationCandidates] = useState<Place[]>([]);
   const [nowPlaying, setNowPlaying] = useState<NowPlaying | null>(null);
+  // Tonight Mix bookkeeping: label identity + honest skipped/unknown
+  // counts while the queue resolves progressively.
+  const [mixState, setMixState] = useState<{
+    label: string;
+    total: number;
+    skipped: number;
+    unknown: number;
+    resolving: boolean;
+  } | null>(null);
+  const mixGenRef = useRef(0);
+  // Embed playback confirmation: SoundCloud's Widget protocol
+  // (postMessage JSON {method,value} to w.soundcloud.com — the same
+  // wire api.js speaks, no external script under script-src 'self')
+  // reports ready/play/pause/finish, so a blocked autoplay is
+  // detected, not guessed. Bandcamp has no widget API: its state
+  // stays unconfirmed and copy stays conditional.
+  const embedIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const [embedConfirmedKey, setEmbedConfirmedKey] = useState<string | null>(null);
+  const [embedNeedsTapKey, setEmbedNeedsTapKey] = useState<string | null>(null);
   const [showTapToPlay, setShowTapToPlay] = useState(false);
   const [progress, setProgress] = useState<{ current: number; duration: number }>({
     current: 0,
@@ -952,6 +1020,21 @@ export function App() {
         : baseEvents.filter((e) =>
             eventMatchesGenres(e, genreMap, selectedGenres, includeUnknownGenre)),
     [baseEvents, genreMap, selectedGenres, includeUnknownGenre],
+  );
+
+  const mixPool = useMemo(
+    () => selectMixPool(events, { todayIso: isoOf(new Date()), datePreset }),
+    [events, datePreset],
+  );
+  const mixHeadline = useMemo(
+    () =>
+      mixCopy(mixPool, {
+        city: place.city,
+        genres: selectedGenres,
+        maxPrice,
+        festivalsOnly,
+      }),
+    [mixPool, place.city, selectedGenres, maxPrice, festivalsOnly],
   );
 
   useEffect(() => {
@@ -1555,6 +1638,19 @@ export function App() {
     onError: () => setLocationError("Location search failed — try again in a moment."),
   });
 
+  const nightLinkGeocodedRef = useRef(false);
+  useEffect(() => {
+    if (nightLinkGeocodedRef.current) return;
+    nightLinkGeocodedRef.current = true;
+    if (nightLink?.city && !nightLink.coords) {
+      geocodeMutation.mutate(
+        nightLink.state ? `${nightLink.city}, ${nightLink.state}` : nightLink.city,
+      );
+    }
+    // Mount-only: the link is read once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   function useMyLocation() {
     if (!("geolocation" in navigator)) {
       setLocationError("This browser doesn't offer location access — search a city instead.");
@@ -1632,6 +1728,8 @@ export function App() {
 
   function startTrack(track: Track) {
     setDockArtBroken(false);
+    setEmbedNeedsTapKey(null);
+    if (track.embedUrl) setEmbedConfirmedKey(null);
     const audio = audioRef.current;
     const gen = ++playGenRef.current;
     setProgress({ current: 0, duration: track.kind === "preview" ? 30 : 0 });
@@ -1707,7 +1805,12 @@ export function App() {
     const track = np.tracks[next];
     if (!track) return;
     startTrack(track);
-    setNowPlaying({ ...np, index: next, playing: Boolean(track.embedUrl) });
+    setNowPlaying({
+      ...np,
+      event: track.event ?? np.event,
+      index: next,
+      playing: Boolean(track.embedUrl),
+    });
   }
 
   // Fall-through: a dead stream tries the alternate source for the same
@@ -1810,9 +1913,11 @@ export function App() {
     const cached = queryClient.getQueryData<AudioData>(["audio", event.artist]);
     noteProviders(cached?.providers);
     const cachedTracks = cached
-      ? playableTracks(
-          cached.tracks.map((t) => toTrack(t, event.artist, 0)),
-          cached.providers ?? providersSeenRef.current,
+      ? orderFullFirst(
+          playableTracks(
+            cached.tracks.map((t) => toTrack(t, event.artist, 0)),
+            cached.providers ?? providersSeenRef.current,
+          ),
         )
       : [];
     if (cachedTracks.length > 0) {
@@ -1835,9 +1940,11 @@ export function App() {
         noteProviders(res.providers);
         queryClient.setQueryData(["audio", event.artist], res);
         if (fetchGen !== cardFetchGenRef.current) return;
-        const tracks = playableTracks(
-          res.tracks.map((t) => toTrack(t, event.artist, 0)),
-          res.providers,
+        const tracks = orderFullFirst(
+          playableTracks(
+            res.tracks.map((t) => toTrack(t, event.artist, 0)),
+            res.providers,
+          ),
         );
         if (tracks.length > 0) {
           playTracks(event, tracks, 0, label);
@@ -1854,6 +1961,143 @@ export function App() {
       });
   }
 
+  // Tonight Mix: one tap hears the whole city. Queue builds
+  // progressively — first resolved batch starts playing, later
+  // batches append. Exact-artist sampler resolution is the same
+  // getLineupAudio path as Lineup Mix; unresolvable artists are
+  // skipped and counted, never replaced with a wrong artist.
+  function playTonightMix() {
+    const label = mixHeadline.title;
+    if (nowPlaying?.label === label && mixState?.label === label) {
+      togglePlayPause();
+      return;
+    }
+    const pool = mixPool.events;
+    if (pool.length === 0) return;
+    const gen = ++mixGenRef.current;
+    unlockAudio();
+    setMixState({ label, total: pool.length, skipped: 0, unknown: 0, resolving: true });
+    let started = false;
+    let skipped = 0;
+    let unknown = 0;
+    const secondTracks: Track[] = [];
+    const seenKeys = new Set<string>();
+    (async () => {
+      for (let i = 0; i < pool.length; i += 4) {
+        if (gen !== mixGenRef.current) return;
+        const batch = pool.slice(i, i + 4);
+        let results: LineupResult[] = [];
+        try {
+          const res = await api.getLineupAudio({
+            artists: batch.map((e) => e.artist),
+          });
+          noteProviders(res.results.find((r) => r.providers)?.providers);
+          results = res.results;
+        } catch {
+          unknown += batch.length;
+        }
+        if (gen !== mixGenRef.current) return;
+        const fresh: Track[] = [];
+        batch.forEach((event, j) => {
+          const r = results[j];
+          const tracks = r
+            ? orderFullFirst(
+                playableTracks(
+                  r.tracks.map((t) => ({ ...toTrack(t, event.artist, 0), event })),
+                  r.providers,
+                ),
+              )
+            : [];
+          const first = tracks.find((t) => !seenKeys.has(t.key));
+          if (first) {
+            seenKeys.add(first.key);
+            fresh.push(first);
+            const second = tracks.find(
+              (t) => t.key !== first.key && !seenKeys.has(t.key),
+            );
+            if (second) {
+              seenKeys.add(second.key);
+              secondTracks.push(second);
+            }
+          } else if (r && isUnknownResult(r)) {
+            unknown += 1;
+          } else if (r) {
+            skipped += 1;
+          }
+        });
+        setMixState({ label, total: pool.length, skipped, unknown, resolving: true });
+        if (fresh.length === 0) continue;
+        if (!started) {
+          started = true;
+          const firstTrack = fresh[0];
+          if (firstTrack?.event) playTracks(firstTrack.event, fresh, 0, label);
+        } else {
+          setNowPlaying((prev) =>
+            prev && prev.label === label
+              ? { ...prev, tracks: [...prev.tracks, ...fresh] }
+              : prev,
+          );
+        }
+      }
+      if (gen !== mixGenRef.current) return;
+      if (started && secondTracks.length > 0) {
+        setNowPlaying((prev) =>
+          prev && prev.label === label
+            ? { ...prev, tracks: [...prev.tracks, ...secondTracks] }
+            : prev,
+        );
+      }
+      setMixState({ label, total: pool.length, skipped, unknown, resolving: false });
+      if (!started) {
+        setToast(
+          unknown > 0 && skipped === 0
+            ? `Couldn't load ${label} previews just now — tap to retry.`
+            : `No playable previews for ${label} yet.`,
+        );
+        setMixState(null);
+      }
+    })();
+  }
+
+  // Shareable night link: encodes only the view (city/date/genre/
+  // price/festivals + play intent). No identifiers, nothing stored.
+  async function shareNight() {
+    const when =
+      datePreset === "all"
+        ? null // recipient recomputes tonight/fallback identically
+        : datePreset === "custom"
+          ? customStart && customStart === customEnd
+            ? customStart
+            : null
+          : datePreset;
+    const path = encodeNightLink({
+      city: place.city,
+      state: place.state,
+      when,
+      genres: selectedGenres,
+      maxPrice,
+      festivalsOnly,
+      play: true,
+    });
+    const url = `${window.location.origin}${path}`;
+    const text = `${mixHeadline.title} — hear who's playing: ${mixHeadline.sub}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: mixHeadline.title, text, url });
+        return;
+      }
+      throw new Error("no share sheet");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(url);
+        setToast("Night link copied — send it to anyone.");
+      } catch {
+        setToast(url);
+      }
+    }
+  }
+
   function togglePlayPause() {
     // Pause/resume is a newer intent than any pending card fetch.
     ++cardFetchGenRef.current;
@@ -1862,8 +2106,16 @@ export function App() {
     const track = nowPlaying.tracks[nowPlaying.index];
     if (!track) return;
     if (track.embedUrl) {
-      // Embed pause = unmount the widget (stops sound); play remounts it
-      // with autoplay. Honest and reliable across SoundCloud/Bandcamp.
+      if (isProviderSource(track.source, "soundcloud")) {
+        // Persistent iframe: pause/play in place through the Widget
+        // protocol, sent synchronously from this tap gesture.
+        scWidget(nowPlaying.playing ? "pause" : "play");
+        setEmbedNeedsTapKey(null);
+        setNowPlaying({ ...nowPlaying, playing: !nowPlaying.playing });
+        return;
+      }
+      // Bandcamp has no widget API: pause = unmount (stops sound);
+      // play remounts with autoplay=true + delegation.
       setNowPlaying({ ...nowPlaying, playing: !nowPlaying.playing });
       return;
     }
@@ -1896,6 +2148,8 @@ export function App() {
     // Stop is a newer intent than any pending card fetch: its late
     // resolution must not resurrect playback after the user stopped.
     ++cardFetchGenRef.current;
+    ++mixGenRef.current;
+    setMixState(null);
     setCardLoadingId(null);
     const audio = audioRef.current;
     if (audio) {
@@ -1907,7 +2161,89 @@ export function App() {
     setPlayerNote(null);
   }
 
+  function scWidget(method: string, value?: string) {
+    const frame = embedIframeRef.current;
+    if (!frame?.contentWindow) return;
+    frame.contentWindow.postMessage(
+      JSON.stringify(value === undefined ? { method } : { method, value }),
+      "https://w.soundcloud.com",
+    );
+  }
+  function armEmbedWidget() {
+    for (const event of ["play", "pause", "finish"])
+      scWidget("addEventListener", event);
+    const np = nowPlayingRef.current;
+    const track = np?.tracks[np.index];
+    if (np?.playing && track && isProviderSource(track.source, "soundcloud"))
+      scWidget("play");
+  }
+  // Warm embed origins on the first user gesture anywhere (never on
+  // load: no third-party contact before intent), so a later play
+  // tap mounts the player fast inside its gesture window.
+  useEffect(() => {
+    const warm = () => {
+      for (const href of ["https://w.soundcloud.com", "https://bandcamp.com"]) {
+        const link = document.createElement("link");
+        link.rel = "preconnect";
+        link.href = href;
+        document.head.appendChild(link);
+      }
+    };
+    window.addEventListener("pointerdown", warm, { once: true });
+    return () => window.removeEventListener("pointerdown", warm);
+  }, []);
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== "https://w.soundcloud.com") return;
+      let data: { method?: string } | null = null;
+      try {
+        data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+      } catch {
+        return;
+      }
+      const np = nowPlayingRef.current;
+      const track = np?.tracks[np.index];
+      if (!np || !track || !isProviderSource(track.source, "soundcloud")) return;
+      if (data?.method === "ready") {
+        armEmbedWidget();
+      } else if (data?.method === "play") {
+        setEmbedConfirmedKey(track.key);
+        setEmbedNeedsTapKey(null);
+        if (!np.playing) setNowPlaying({ ...np, playing: true });
+      } else if (data?.method === "pause") {
+        if (np.playing) setNowPlaying({ ...np, playing: false });
+      } else if (data?.method === "finish") {
+        advance(1);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+    // armEmbedWidget/advance read refs + setState only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const currentTrack = nowPlaying?.tracks[nowPlaying.index] ?? null;
+
+  // Blocked-autoplay detection: an embed track that should be
+  // playing but never confirmed (SC) / cannot confirm (BC) within
+  // 3s surfaces the honest tap-inside-the-player state.
+  useEffect(() => {
+    if (!nowPlaying?.playing || !currentTrack?.embedUrl) return;
+    if (embedConfirmedKey === currentTrack.key) return;
+    const key = currentTrack.key;
+    const isSc = isProviderSource(currentTrack.source, "soundcloud");
+    const t = setTimeout(() => {
+      setEmbedNeedsTapKey(key);
+      // SoundCloud silence is proven (no play event): stop claiming
+      // "Playing". Tapping inside the player fires play and flips
+      // state back. Bandcamp cannot confirm either way, so its
+      // state is left alone.
+      const np = nowPlayingRef.current;
+      if (isSc && np?.playing && np.tracks[np.index]?.key === key)
+        setNowPlaying({ ...np, playing: false });
+    }, 3000);
+    return () => clearTimeout(t);
+  }, [nowPlaying?.playing, currentTrack?.key, currentTrack?.embedUrl, embedConfirmedKey]);
 
   // Dock-clip fix (zz-dock-clip-fix-1850): no magic bottom offsets. The
   // bottom stack and dock are measured and published as CSS variables on
@@ -2271,6 +2607,121 @@ export function App() {
                 <p className="mt-1.5 text-xs text-[#b3b3b3]" aria-live="polite">
                   Type at least 2 characters to search artists and venues.
                 </p>
+              )}
+
+              {!queryApplied && !loading.isPlaceholder &&
+                mixPool.events.length > 0 && (
+                <section
+                  aria-label={`${mixHeadline.title} mix`}
+                  className={`mt-3 rounded-2xl bg-[linear-gradient(135deg,#1a3a28,#121212)] p-4 ring-1 ${playIntent && !nowPlaying ? "ring-[#1db954]" : "ring-white/10"}`}
+                >
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={playTonightMix}
+                      aria-label={
+                        nowPlaying?.label === mixHeadline.title
+                          ? nowPlaying.playing
+                            ? `Pause ${mixHeadline.title} mix`
+                            : `Resume ${mixHeadline.title} mix`
+                          : `Play ${mixHeadline.title} mix`
+                      }
+                      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black shadow-lg transition hover:scale-105 hover:bg-[#1ed760]"
+                    >
+                      {nowPlaying?.label === mixHeadline.title && nowPlaying.playing ? (
+                        <Pause size={26} fill="currentColor" />
+                      ) : (
+                        <Play size={26} fill="currentColor" className="ml-0.5" />
+                      )}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <h2 className="truncate text-lg leading-tight font-extrabold tracking-tight">
+                        {mixHeadline.title}
+                      </h2>
+                      <p className="truncate text-sm text-[#b3b3b3]">
+                        {mixState?.label === mixHeadline.title && mixState.resolving
+                          ? "Building your mix…"
+                          : `Play ${mixPool.label.toLowerCase()} mix · ${mixHeadline.sub}`}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[#b3b3b3]">
+                        No account. No tracking. Real prices, resale labeled.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void shareNight()}
+                      aria-label="Share this night"
+                      className="flex shrink-0 items-center gap-1.5 rounded-full border border-[#727272] px-3.5 py-2 text-xs font-bold transition hover:border-white"
+                    >
+                      <Share2 size={14} /> Share
+                    </button>
+                  </div>
+                  {mixState?.label === mixHeadline.title &&
+                    (mixState.skipped > 0 || mixState.unknown > 0) && (
+                    <p className="mt-2 text-xs text-[#b3b3b3]" aria-live="polite">
+                      {mixState.skipped > 0
+                        ? `${mixState.skipped} artist${mixState.skipped === 1 ? "" : "s"} had no playable preview and ${mixState.skipped === 1 ? "was" : "were"} skipped. `
+                        : ""}
+                      {mixState.unknown > 0
+                        ? `Couldn't check ${mixState.unknown} artist${mixState.unknown === 1 ? "" : "s"} just now.`
+                        : ""}
+                    </p>
+                  )}
+                  {nowPlaying && mixState?.label === mixHeadline.title &&
+                    nowPlaying.label === mixState.label && (
+                    <ul className="mt-3 divide-y divide-white/10" aria-label="Mix queue">
+                      {nowPlaying.tracks.map((t, i) => (
+                        <li key={t.key} className="flex items-center gap-2 py-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              t.event && playTracks(t.event, nowPlaying.tracks, i, mixState.label)}
+                            className="min-w-0 flex-1 text-left"
+                            aria-label={`Play ${t.title} by ${t.artist}`}
+                          >
+                            <span className={`block truncate text-sm font-medium ${i === nowPlaying.index ? "text-[#1db954]" : ""}`}>
+                              {t.artist} — {t.title}
+                            </span>
+                            <span className="block truncate text-xs text-[#b3b3b3]">
+                              {t.event
+                                ? `${fmtDate(t.event.date)}${fmtTime(t.event.time) ? ` · ${fmtTime(t.event.time)}` : ""} · ${venueLabel(t.event)}${t.event.price ? ` · ${t.event.priceFrom ? "from " : ""}${fmtPrice(t.event.price)}` : ""}`
+                                : ""}
+                            </span>
+                          </button>
+                          {t.event && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setOpenEvent(t.event!)}
+                                className="shrink-0 rounded-full border border-[#727272] px-3 py-1.5 text-xs font-bold transition hover:border-white"
+                              >
+                                Show
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleSaved.mutate(t.event!)}
+                                aria-label={isSavedEvent(t.event) ? `Unsave ${t.artist} show` : `Save ${t.artist} show`}
+                                aria-pressed={isSavedEvent(t.event)}
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
+                              >
+                                <Heart
+                                  size={18}
+                                  fill={isSavedEvent(t.event) ? "#1db954" : "none"}
+                                  className={isSavedEvent(t.event) ? "text-[#1db954]" : ""}
+                                />
+                              </button>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                      {mixState.resolving && (
+                        <li className="py-2 text-xs text-[#b3b3b3]" aria-live="polite">
+                          Adding more shows…
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </section>
               )}
 
               {queryApplied && (
@@ -3103,12 +3554,17 @@ export function App() {
         style={{ bottom: "calc(var(--encore-stack-h) + var(--encore-dock-gap))" }}
         className="fixed right-2 z-40 w-[min(22rem,calc(100vw-1rem))] overflow-hidden rounded-xl bg-[#181818] shadow-2xl ring-1 ring-white/10 md:right-4"
       >
-        {nowPlaying.playing ? (
+        {nowPlaying.playing ||
+        isProviderSource(currentTrack.source, "soundcloud") ? (
           <iframe
-            key={currentTrack.key}
+            ref={embedIframeRef}
             title={`${currentTrack.title} by ${currentTrack.artist} on ${currentTrack.source}`}
             src={currentTrack.embedUrl ?? undefined}
             allow="autoplay; encrypted-media"
+            onLoad={() => {
+              if (isProviderSource(currentTrack.source, "soundcloud"))
+                armEmbedWidget();
+            }}
             className={`w-full border-0 ${isProviderSource(currentTrack.source, "bandcamp") ? "h-[120px]" : "h-[166px]"}`}
           />
         ) : (
@@ -3121,10 +3577,11 @@ export function App() {
             Play full track on {currentTrack.source}
           </button>
         )}
-        {nowPlaying.playing && (
-          <p className="px-3 py-2 text-xs text-[#b3b3b3]">
-            {currentTrack.source} player — tap play inside it if it doesn't start
-            (some players need that second tap); use Next when it finishes.
+        {nowPlaying.playing && embedNeedsTapKey === currentTrack.key && (
+          <p className="px-3 py-2 text-xs text-[#b3b3b3]" aria-live="polite">
+            {isProviderSource(currentTrack.source, "soundcloud")
+              ? `Your browser blocked autoplay — tap play inside the ${currentTrack.source} player to start.`
+              : `If it didn't start, tap play inside the ${currentTrack.source} player (some browsers block autoplay).`}
           </p>
         )}
       </div>
@@ -3209,9 +3666,25 @@ export function App() {
                   {currentTrack.title}
                 </span>
                 <span className="block truncate text-xs text-[#b3b3b3]">
-                  {currentTrack.artist} · {nowPlaying.index + 1} of{" "}
-                  {nowPlaying.tracks.length}
+                  {currentTrack.artist}
+                  {currentTrack.event
+                    ? ` · ${venueLabel(currentTrack.event)}`
+                    : ""}{" "}
+                  · {nowPlaying.index + 1} of {nowPlaying.tracks.length}
                 </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSaved.mutate(nowPlaying.event)}
+                aria-label={isSavedEvent(nowPlaying.event) ? "Unsave this show" : "Save this show"}
+                aria-pressed={isSavedEvent(nowPlaying.event)}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
+              >
+                <Heart
+                  size={19}
+                  fill={isSavedEvent(nowPlaying.event) ? "#1db954" : "none"}
+                  className={isSavedEvent(nowPlaying.event) ? "text-[#1db954]" : ""}
+                />
               </button>
               <button
                 type="button"
@@ -3830,9 +4303,11 @@ function ArtistSection({
   const genre = sectionProviders?.itunes
     ? (prefetched?.genre ?? query.data?.info?.genre ?? null)
     : null;
-  const tracks: Track[] = playableTracks(
-    items.map((t) => toTrack(t, artist, billingIndex)),
-    sectionProviders,
+  const tracks: Track[] = orderFullFirst(
+    playableTracks(
+      items.map((t) => toTrack(t, artist, billingIndex)),
+      sectionProviders,
+    ),
   );
   const emptyInfo = {
     providers: sectionProviders,
@@ -4132,7 +4607,7 @@ function EventDetail({
       (r) =>
         !isUnknownResult(r) &&
         playableTracks(
-          r.tracks.filter((t) => t.kind === "preview").map((t) => toTrack(t, r.artist, 0)),
+          r.tracks.map((t) => toTrack(t, r.artist, 0)),
           r.providers,
         ).length === 0,
     )
@@ -4182,9 +4657,11 @@ function EventDetail({
       ).length > 0,
   );
 
-  const singleTracks: Track[] = playableTracks(
-    (audioQuery.data?.tracks ?? []).map((t) => toTrack(t, event.artist, 0)),
-    detailProviders,
+  const singleTracks: Track[] = orderFullFirst(
+    playableTracks(
+      (audioQuery.data?.tracks ?? []).map((t) => toTrack(t, event.artist, 0)),
+      detailProviders,
+    ),
   );
   const lineupEmptyInfo = {
     providers: detailProviders,
