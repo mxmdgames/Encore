@@ -571,7 +571,9 @@ test("saved validation2 drift pin: state table + image hosts mirror server", asy
   }
   // Image host union is exactly the server's, and each host is kept.
   const union = [...new Set(Object.values(IMAGE_HOSTS).flat())];
-  assert.equal(union.length, 7);
+  // 9 since TicketWeb (www.ticketweb.com) + Ticketmaster (s1.ticketm.net)
+  // image hosts joined the server table; client mirror updated 2026-12-15.
+  assert.equal(union.length, 9);
   for (const host of union) {
     assert.equal(safeImageSrc(`https://${host}/x.jpg`), `https://${host}/x.jpg`, host);
   }
@@ -656,4 +658,99 @@ test("saved validation2 defaults: closed enums or null, no injection, idempotent
     // Round-trip idempotent: no re-injection on re-read.
     assert.deepEqual(validateEvent(out), out);
   }
+});
+
+// 2026-12-15 heart bug: TicketWeb was a live source lane but missing
+// from SOURCE_HOSTS, so validateEvent refused every TicketWeb heart;
+// JamBase rows whose integrated-offer URL landed on another source's
+// host (ticketSource still "JamBase" in cached payloads) refused too.
+test("heart: TicketWeb show saves, lists, and unsaves", () => {
+  mockStorage();
+  const tw = ev({
+    id: "tw:the band|2027-01-20|the van buren|20:00|phoenix|AZ",
+    url: "https://www.ticketweb.com/event/the-band-tickets/123",
+    source: "TicketWeb",
+    ticketSource: "TicketWeb",
+    image: "https://www.ticketweb.com/img/band.jpg",
+  });
+  assert.deepEqual(toggleSaved({ event: tw }), { saved: true });
+  assert.equal(isSaved(tw), true);
+  const listed = listSaved().events;
+  assert.equal(listed.length, 1);
+  assert.equal(listed[0].url, tw.url);
+  assert.equal(listed[0].image, tw.image); // artwork survives the save
+  assert.deepEqual(toggleSaved({ event: tw }), { saved: false });
+  assert.equal(listSaved().events.length, 0);
+  teardown();
+});
+
+test("heart: JamBase integrated-offer URLs save under either ticketSource label", () => {
+  mockStorage();
+  const offers = [
+    "https://www.eventbrite.com/e/2004732106697",
+    "https://www.ticketweb.com/event/the-band-tickets/456",
+    "https://www.vividseats.com/the-band-tickets/production/789",
+    "https://www.stubhub.com/the-band-tickets/event/101",
+  ];
+  offers.forEach((url, i) => {
+    // Cached pre-fix payload shape: ticketSource "JamBase" over an
+    // offer URL on another source's host must still heart.
+    const cached = ev({
+      id: `jb:the band|2027-01-2${i}|the van buren|20:00|phoenix|AZ`,
+      date: `2027-01-2${i}`,
+      url,
+      source: "JamBase",
+      ticketSource: "JamBase",
+    });
+    assert.ok(validateEvent(cached), `${url} cached JamBase label`);
+    // Unlabeled mismatched host keeps refusing (T5, no silent trust).
+    const unlabeled = ev({
+      id: `jb:the band|2027-01-2${i}|the van buren|20:00|phoenix|AZ`,
+      date: `2027-01-2${i}`,
+      url,
+      source: "JamBase",
+    });
+    assert.equal(validateEvent(unlabeled), null, `${url} unlabeled`);
+    // Correctly-labeled owner (post-fix server payloads) also saves.
+    const labeled = ev({
+      id: `jb:the band|2027-01-2${i}|the van buren|20:00|phoenix|AZ`,
+      date: `2027-01-2${i}`,
+      url,
+      source: "JamBase",
+      ticketSource: ["Eventbrite", "TicketWeb", "Vivid Seats", "StubHub"][i],
+    });
+    assert.deepEqual(toggleSaved({ event: labeled }), { saved: true }, url);
+  });
+  assert.equal(listSaved().events.length, offers.length);
+  teardown();
+});
+
+test("heart drift pin: every server source lane can heart its own URL", async () => {
+  const { EVENT_HOSTS, SOURCES, offerHostSource } =
+    await import("../lib/zz-source-adapters.js");
+  // A show minted by any current/future lane must validate + heart:
+  // if a lane is added server-side without the client allowlist, this
+  // fails instead of silently refusing hearts in production.
+  for (const [key, hosts] of Object.entries(EVENT_HOSTS)) {
+    for (const host of hosts) {
+      const row = ev({
+        url: `https://${host}/event/1`,
+        source: SOURCES[key],
+        ticketSource: SOURCES[key],
+      });
+      assert.ok(validateEvent(row), `${key} ${host}`);
+      assert.equal(offerHostSource(row.url), SOURCES[key], `${key} ${host}`);
+    }
+  }
+  assert.equal(
+    offerHostSource("https://www.vividseats.com/x/production/1"),
+    "Vivid Seats",
+  );
+  assert.equal(offerHostSource("https://evil.example/x"), null);
+  // Per-source exactness still holds outside the JamBase offer union:
+  // a Songkick-labeled row wearing an Eventbrite URL is refused.
+  assert.equal(
+    validateEvent(ev({ url: "https://www.eventbrite.com/e/1" })),
+    null,
+  );
 });

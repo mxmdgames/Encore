@@ -211,6 +211,12 @@ export function migrateEventId(event) {
 // path to a sink even from a tampered stored payload.
 // ---------------------------------------------------------------------------
 
+// Mirrors server EVENT_HOSTS (zz-source-adapters.js) plus vividseats,
+// which only ever owns a URL as a JamBase integrated-offer target.
+// TicketWeb was missing here while it was a live source lane, so every
+// TicketWeb heart was refused as "invalid" (2026-12-15). The drift-pin
+// test in encore-saved-local.test.mjs keeps this table in lockstep
+// with the server's — a new source lane must land in both.
 const SOURCE_HOSTS = {
   songkick: ["songkick.com", "www.songkick.com"],
   ticketmaster: ["ticketmaster.com", "www.ticketmaster.com"],
@@ -218,6 +224,8 @@ const SOURCE_HOSTS = {
   stubhub: ["stubhub.com", "www.stubhub.com"],
   jambase: ["jambase.com", "www.jambase.com"],
   dice: ["dice.fm", "www.dice.fm"],
+  ticketweb: ["ticketweb.com", "www.ticketweb.com"],
+  vividseats: ["vividseats.com", "www.vividseats.com"],
 };
 const ALL_EVENT_HOSTS = Object.values(SOURCE_HOSTS).flat();
 const PRICE_HOSTS = ["vividseats.com", "www.vividseats.com"];
@@ -289,6 +297,9 @@ const IMAGE_HOSTS = [
   "images.sk-static.com", "assets.sk-static.com", "img.evbuc.com",
   "www.jambase.com", "jambase.com", "images.jambase.com",
   "dice-media.imgix.net",
+  // Server IMAGE_HOSTS union members that were missing here, so saved
+  // TicketWeb/Ticketmaster shows silently lost their artwork on save:
+  "www.ticketweb.com", "s1.ticketm.net",
 ];
 // Placeholder test is pathname-segment-anchored (never host/query/
 // fragment): a segment, extension stripped, must be exactly a head
@@ -400,7 +411,21 @@ export function validateEvent(raw) {
   // Festival hybrids carry ticketSource for the swapped ticket URL;
   // validation keys on it, so they survive save/read (S2/T5).
   const ticketSource = str(raw.ticketSource, 40);
-  const url = safeHref(raw.url, ticketSource ?? source);
+  // JamBase integrated offers: that lane swaps the listing URL for an
+  // offer URL on another source's host (server OFFER_HOSTS = every
+  // source host + Vivid Seats). Payloads minted before ticketSource
+  // named the offer owner — including city-cache entries — carry
+  // ticketSource "JamBase" over e.g. an Eventbrite URL, and those
+  // hearts refused as invalid (2026-12-15). An explicit JamBase
+  // ticketSource therefore validates against the same offer-host
+  // union the server minted it with (exact hosts, https only). No
+  // ticketSource at all keeps per-source exactness (T5: no silent
+  // trust for unlabeled mismatched hosts).
+  const url =
+    ticketSource !== null &&
+    ticketSource.toLowerCase().replace(/[^a-z]/g, "") === "jambase"
+      ? safeHref(raw.url, null)
+      : safeHref(raw.url, ticketSource ?? source);
   if (!url) return null;
   // Nullable locality (zz-maps-fix-1805 §5.6/§6): venue/city trimmed
   // non-empty or null; state normalised to a 2-letter code or
