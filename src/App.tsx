@@ -24,6 +24,7 @@ Navigation,
 Pause,
 Play,
 RefreshCw,
+Repeat,
 Search,
 Share2,
 Shuffle,
@@ -96,6 +97,7 @@ import {
   selectMixPool,
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
+import { embedAdvanceDelayMs, nextIndex } from "./encore-player-chain.js";
 import {
   claimDisplayedArtists,
   samplerPrefetchAllowed,
@@ -747,6 +749,9 @@ export function App() {
     resolving: boolean;
   } | null>(null);
   const mixGenRef = useRef(0);
+  const [repeatQueue, setRepeatQueue] = useState(false);
+  const repeatQueueRef = useRef(false);
+  useEffect(() => { repeatQueueRef.current = repeatQueue; }, [repeatQueue]);
   // Embed playback confirmation: SoundCloud's Widget protocol
   // (postMessage JSON {method,value} to w.soundcloud.com — the same
   // wire api.js speaks, no external script under script-src 'self')
@@ -1805,8 +1810,11 @@ export function App() {
   function advance(delta: number) {
     const np = nowPlayingRef.current;
     if (!np) return;
-    const next = np.index + delta;
-    if (next < 0 || next >= np.tracks.length) {
+    const next = nextIndex({
+      index: np.index, length: np.tracks.length, delta,
+      repeat: repeatQueueRef.current,
+    });
+    if (next < 0) {
       setNowPlaying({ ...np, playing: false });
       return;
     }
@@ -2124,6 +2132,7 @@ export function App() {
     // Pause/resume is a newer intent than any pending card fetch.
     ++cardFetchGenRef.current;
     setCardLoadingId(null);
+    const nowPlaying = nowPlayingRef.current;
     if (!nowPlaying) return;
     const track = nowPlaying.tracks[nowPlaying.index];
     if (!track) return;
@@ -2266,6 +2275,90 @@ export function App() {
     }, 3000);
     return () => clearTimeout(t);
   }, [nowPlaying?.playing, currentTrack?.key, currentTrack?.embedUrl, embedConfirmedKey]);
+
+  // Playlist chain (Kim 2026-12-15): auto-advance across every
+  // provider with no tap between songs. Native = ended event,
+  // SoundCloud = Widget finish; Bandcamp has no end event, so a
+  // duration timer (iTunes-twin duration + load margin) advances
+  // it. SoundCloud gets the same timer as a missed-finish net,
+  // armed only once playback is confirmed. Pausing (BC unmount /
+  // SC pause event) clears the timer via the playing dependency.
+  useEffect(() => {
+    if (!nowPlaying?.playing || !currentTrack?.embedUrl) return;
+    const delay = embedAdvanceDelayMs(currentTrack);
+    if (delay === null) return;
+    if (
+      isProviderSource(currentTrack.source, "soundcloud") &&
+      embedConfirmedKey !== currentTrack.key
+    )
+      return;
+    const key = currentTrack.key;
+    const t = setTimeout(() => {
+      const np = nowPlayingRef.current;
+      if (np?.playing && np.tracks[np.index]?.key === key) advance(1);
+    }, delay);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nowPlaying?.playing, currentTrack?.key, currentTrack?.embedUrl, embedConfirmedKey]);
+
+  // Media Session: lock-screen / notification transport. Native
+  // audio surfaces fully; cross-origin embeds may not surface on
+  // iOS, but handlers + metadata are registered regardless so the
+  // chain is controllable wherever the platform allows.
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      ms.setActionHandler("play", () => {
+        if (!nowPlayingRef.current?.playing) togglePlayPause();
+      });
+      ms.setActionHandler("pause", () => {
+        if (nowPlayingRef.current?.playing) togglePlayPause();
+      });
+      ms.setActionHandler("nexttrack", () => stepTrack(1));
+      ms.setActionHandler("previoustrack", () => stepTrack(-1));
+      ms.setActionHandler("stop", () => stopPlayback());
+    } catch {
+      // handlers are a nicety, never a blocker
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = nowPlaying
+        ? nowPlaying.playing
+          ? "playing"
+          : "paused"
+        : "none";
+    } catch {
+      // guarded nicety
+    }
+  }, [nowPlaying]);
+
+  // Preload the next track while the current plays: native previews
+  // buffer in a throwaway element; embeds prefetch their document
+  // (autoplay variant is never mounted early — it would sound).
+  const preloadRef = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => {
+    if (!nowPlaying) return;
+    const next = nowPlaying.tracks[nowPlaying.index + 1];
+    if (!next) return;
+    if (next.audioUrl) {
+      if (!preloadRef.current) preloadRef.current = new Audio();
+      const el = preloadRef.current;
+      if (el.src !== next.audioUrl) {
+        el.preload = "auto";
+        el.src = next.audioUrl;
+      }
+    } else if (next.embedUrl) {
+      const link = document.createElement("link");
+      link.rel = "prefetch";
+      link.href = next.embedUrl;
+      document.head.appendChild(link);
+      return () => link.remove();
+    }
+  }, [nowPlaying]);
 
   // Dock-clip fix (zz-dock-clip-fix-1850): no magic bottom offsets. The
   // bottom stack and dock are measured and published as CSS variables on
@@ -3711,7 +3804,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => stepTrack(-1)}
-                disabled={nowPlaying.index === 0}
+                disabled={nowPlaying.index === 0 && !repeatQueue}
                 aria-label="Previous track"
                 className="hidden h-10 w-10 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white disabled:opacity-30 sm:flex"
               >
@@ -3732,11 +3825,20 @@ export function App() {
               <button
                 type="button"
                 onClick={() => stepTrack(1)}
-                disabled={nowPlaying.index >= nowPlaying.tracks.length - 1}
+                disabled={nowPlaying.index >= nowPlaying.tracks.length - 1 && !repeatQueue}
                 aria-label="Next track"
                 className="flex h-10 w-10 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white disabled:opacity-30"
               >
                 <SkipForward size={20} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setRepeatQueue((r) => !r)}
+                aria-label="Repeat queue"
+                aria-pressed={repeatQueue}
+                className={`hidden h-10 w-10 items-center justify-center rounded-full transition hover:text-white sm:flex ${repeatQueue ? "text-[#1db954]" : "text-[#b3b3b3]"}`}
+              >
+                <Repeat size={18} />
               </button>
               <button
                 type="button"

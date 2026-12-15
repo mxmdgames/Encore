@@ -36,7 +36,19 @@ export async function onRequestGet({ request, env }) {
       flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => []) : [],
     ]);
     const seen = new Set(body.tracks.map((t) => `${normName(t.title)}|${t.kind}`));
+    // Full-track durations: Bandcamp/SoundCloud embeds expose none,
+    // and the client needs duration to auto-advance the playlist
+    // chain (Bandcamp has no end event). The iTunes twin of the
+    // same recording carries trackTimeMillis — fill from it by
+    // exact normalized title. No twin = stays null, no guessing.
+    const twinDuration = new Map(
+      body.tracks
+        .filter((t) => t.durationSec > 0)
+        .map((t) => [normName(t.title), t.durationSec]),
+    );
     for (const t of [...sc, ...bc]) {
+      if (!t.durationSec && twinDuration.has(normName(t.title)))
+        t.durationSec = twinDuration.get(normName(t.title));
       const k = `${normName(t.title)}|${t.kind}`;
       if (seen.has(k)) continue;
       seen.add(k);
