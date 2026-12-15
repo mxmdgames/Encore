@@ -79,5 +79,11 @@
         }
       ]
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/saved?updates=check",
+      "schedule": "0 16 * * *"
+    }
   ]
 }

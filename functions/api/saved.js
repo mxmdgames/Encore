@@ -1,4 +1,5 @@
 import { apiError, json } from "../../lib/http.js";
+import { cronAuthorized, runUpdatesCheck } from "../../lib/updates-check.js";
 import {
   subscribe,
   unsubscribe,
@@ -37,9 +38,25 @@ const htmlPage = (body) =>
     },
   );
 
-export function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const action = url.searchParams.get("updates");
+  if (action === "check") {
+    // Daily cron only (vercel.json). Requires CRON_SECRET env;
+    // Vercel cron sends it as a Bearer token. Never public.
+    const auth = cronAuthorized(request, env);
+    if (!auth.ok)
+      return apiError(auth.reason === "cron_unconfigured" ? 503 : 401,
+        auth.reason, "Checker not available");
+    const store = updatesStore(env);
+    if (!store) return unconfigured();
+    try {
+      const stats = await runUpdatesCheck({ store, env });
+      return json({ ok: true, ...stats });
+    } catch {
+      return apiError(502, "check_failed", "Check failed");
+    }
+  }
   if (action === "status")
     return json({ configured: Boolean(updatesStore(env)) });
   if (action === "unsubscribe") {
