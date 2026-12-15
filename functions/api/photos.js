@@ -5,6 +5,21 @@ import {
 import { getPhoto } from "../../lib/photos.js";
 import { isGenericArtistName } from "../../lib/generic-gate.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
+import {
+  cachedResolution, resolutionKeyText,
+} from "../../lib/resolution-cache.js";
+
+// Shared resolution cache wrapper: photo URL positive 7d, genuine
+// empty 1d, down/degraded never cached here (CDN ladder bounds
+// those). fetchedAt is stamped at serve time, never cached.
+async function resolvePhoto(env, artist, flags) {
+  const { body, cacheState } = await cachedResolution(env,
+    resolutionKeyText("photo", artist, { fp: flagsFingerprint(flags) }),
+    () => getPhoto(artist, { flags }),
+    (b) => b.status === "ok" && b.image ? "positive"
+      : b.status === "empty" ? "negative" : null);
+  return { body, cacheState };
+}
 // One artist/call; hotlink provider CDN, never proxy bytes.
 // Negative-cache TTL ladder (zz-negative-cache-fix-1645 sections 3-4),
 // keyed on getPhoto's status discriminator (failure != empty):
@@ -39,7 +54,7 @@ export async function onRequestGet({ request, env }) {
   });
   if (response) return response;
   const flags = providerFlags(env);
-  const body = await getPhoto(params.artist, { flags });
+  const { body, cacheState } = await resolvePhoto(env, params.artist, flags);
   // fp mismatch/missing overrides the ladder with no-store: a positive
   // branch must never serve/poison a bucket from another provider-flag
   // state (e.g. iTunes artwork after a kill).
@@ -56,5 +71,34 @@ export async function onRequestGet({ request, env }) {
           : CACHE_EMPTY_3600; // empty (incl. ok-without-image, impossible today)
   // fetchedAt: additive per-invocation marker so cache hits/refills and
   // the purge drill are provable from the body.
-  return json({ ...body, fetchedAt: new Date().toISOString() }, { cache });
+  return json({ ...body, fetchedAt: new Date().toISOString() },
+    { cache, headers: { "X-Encore-Cache": cacheState } });
+}
+
+// Batch card images: one POST for a grid instead of per-card
+// fan-out; pool of 4 over the shared resolution cache.
+// Body {artists: string[<=36]} -> {images:[{artist,image}]}
+export async function onRequestPost({ request, env }) {
+  let payload;
+  try { payload = await request.json(); } catch { payload = null; }
+  const artists = Array.isArray(payload?.artists)
+    ? [...new Set(payload.artists
+        .filter((a) => typeof a === "string" && a.trim())
+        .map((a) => a.trim().slice(0, 120)))].slice(0, 36)
+    : [];
+  if (!artists.length) return json({ images: [] }, { cache: "no-store" });
+  const flags = providerFlags(env);
+  const out = new Array(artists.length).fill(null);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, artists.length) }, async () => {
+      while (next < artists.length) {
+        const i = next++;
+        try {
+          const { body } = await resolvePhoto(env, artists[i], flags);
+          if (body?.image) out[i] = { artist: artists[i], image: body.image };
+        } catch { /* fallback tile */ }
+      }
+    }));
+  return json({ images: out.filter(Boolean) }, { cache: "no-store" });
 }

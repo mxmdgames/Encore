@@ -6,6 +6,7 @@ import {
 } from "../../lib/embeds.js";
 import { apiDegraded, chargeCaller } from "../../lib/rate-limit.js";
 import { normName } from "../../lib/itunes.js";
+import { cachedResolution, resolutionKeyText } from "../../lib/resolution-cache.js";
 // Stage A: all providers default OFF in prod (lib/provider-flags.js);
 // with iTunes off this returns tracks:[] + sourcesChecked:[] and makes
 // no upstream request. Degrade-don't-error: upstream failure = 200
@@ -58,6 +59,26 @@ export async function onRequestGet({ request, env, now }) {
   if (response) return response;
   const flags = providerFlags(env);
   const limit = Math.min(5, Math.max(1, Number(params.limit) || 5));
+  // Shared resolution cache: track list (page URLs only, stream
+  // redirects re-resolve at play) shared across users for 7d;
+  // genuine empty 1d; down never cached here.
+  const { body, cacheState } = await cachedResolution(env,
+    resolutionKeyText("sampler", params.artist,
+      { fp: flagsFingerprint(flags), extra: `${storefront(params.country)}|${limit}` }),
+    () => resolveSampler(params, flags, limit),
+    (b) => b.status === "down" ? null
+      : b.tracks.length ? "positive" : "negative");
+  const cache = params.fp !== flagsFingerprint(flags)
+    ? "no-store"
+    : outcomeCache({
+        failed: body.status === "down",
+        empty: body.status === "empty",
+        positive: CACHE_POSITIVE_DAY,
+      });
+  return json(body, { cache, headers: { "X-Encore-Cache": cacheState } });
+}
+
+async function resolveSampler(params, flags, limit) {
   const { body } = await getSamplerDetailed(params.artist, { country: storefront(params.country), limit, flags });
   // Artifact parity: SoundCloud/Bandcamp full-track embeds append after
   // iTunes previews (exact-artist guarded in lib/embeds.js).
@@ -125,12 +146,5 @@ export async function onRequestGet({ request, env, now }) {
     if (body.tracks.length && body.status === "empty") body.status = "partial";
     if (body.tracks.length && body.coverage === "none") body.coverage = "partial";
   }
-  const cache = params.fp !== flagsFingerprint(flags)
-    ? "no-store"
-    : outcomeCache({
-        failed: body.status === "down",
-        empty: body.status === "empty",
-        positive: CACHE_POSITIVE_DAY,
-      });
-  return json(body, { cache });
+  return body;
 }

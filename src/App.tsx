@@ -1989,6 +1989,30 @@ export function App() {
     advance(1);
   }
 
+  // Prefetch on intent (optimization batch): pointerdown/hover on a
+  // play button starts sampler resolution so the tap that follows
+  // plays instantly. Claimed once per artist, capped, Save-Data and
+  // known-all-off respected, never autoplays.
+  const intentPrefetchRef = useRef<Set<string>>(new Set());
+  function prefetchArtistIntent(artist: string) {
+    if (!artist || intentPrefetchRef.current.has(artist)) return;
+    if (intentPrefetchRef.current.size >= 48) return;
+    if (!samplerPrefetchAllowed(
+      (navigator as { connection?: { saveData?: boolean } }).connection)) return;
+    if (providersSeen && !anyProviderOn(providersSeen)) return;
+    if (queryClient.getQueryData(["audio", artist])) return;
+    intentPrefetchRef.current.add(artist);
+    void queryClient.prefetchQuery({
+      queryKey: ["audio", artist],
+      queryFn: async () => {
+        const res = await api.getArtistAudio({ artist });
+        noteProviders(res.providers);
+        return res;
+      },
+      staleTime: 5 * 60_000,
+    });
+  }
+
   // Every play button makes sound: card play starts the headliner's top
   // track in place (prefetched, so the tap gesture chain is unbroken)
   // and shows the docked player — it never just navigates.
@@ -2108,10 +2132,41 @@ export function App() {
     unlockAudio();
     setMixState({ label, total: pool.length, skipped: 0, unknown: 0, resolving: true });
     let started = false;
+    // Fast start: artists already resolved (card prefetch / intent)
+    // start playing synchronously; the batch loop below fills the
+    // rest and dedupes by track key.
+    const cachedFirst: Track[] = [];
+    const cachedSecond: Track[] = [];
+    const cachedSeen = new Set<string>();
+    for (const event of pool) {
+      const res = queryClient.getQueryData<{
+        tracks: Parameters<typeof toTrack>[0][];
+        providers: ProviderFlags | null;
+      }>(["audio", event.artist]);
+      if (!res?.tracks?.length) continue;
+      const tracks = orderFullFirst(
+        playableTracks(
+          res.tracks.map((t) => ({ ...toTrack(t, event.artist, 0), event })),
+          res.providers,
+        ),
+      );
+      const first = tracks.find((t) => !cachedSeen.has(t.key));
+      if (!first) continue;
+      cachedSeen.add(first.key);
+      cachedFirst.push(first);
+      const second = tracks.find(
+        (t) => t.key !== first.key && !cachedSeen.has(t.key));
+      if (second) { cachedSeen.add(second.key); cachedSecond.push(second); }
+    }
     let skipped = 0;
     let unknown = 0;
-    const secondTracks: Track[] = [];
-    const seenKeys = new Set<string>();
+    const secondTracks: Track[] = [...cachedSecond];
+    const seenKeys = new Set<string>(cachedSeen);
+    if (cachedFirst.length > 0) {
+      started = true;
+      const queue = sprinkleMix(cachedFirst);
+      if (queue[0]?.event) playTracks(queue[0].event, queue, 0, label);
+    }
     (async () => {
       for (let i = 0; i < pool.length; i += 4) {
         if (gen !== mixGenRef.current) return;
@@ -2698,6 +2753,7 @@ export function App() {
                           nowPlaying.playing,
                       )}
                       onPlay={() => playCard(withPrice(e, priceMap))}
+                      onPrefetch={() => prefetchArtistIntent(e.artist)}
                       onOpen={() => setOpenEvent(withPrice(e, priceMap))}
                       onToggleSaved={() => toggleSaved.mutate(withPrice(e, priceMap))}
                     />
@@ -2848,6 +2904,8 @@ export function App() {
                     <button
                       type="button"
                       onClick={playTonightMix}
+                      onPointerDown={() => mixPool.events.slice(0, 8).forEach((e) => prefetchArtistIntent(e.artist))}
+                      onMouseEnter={() => mixPool.events.slice(0, 8).forEach((e) => prefetchArtistIntent(e.artist))}
                       aria-label={
                         nowPlaying?.label === mixHeadline.title
                           ? nowPlaying.playing
@@ -3663,6 +3721,7 @@ export function App() {
                               nowPlaying.playing,
                           )}
                           onPlay={() => playCard(e)}
+                          onPrefetch={() => prefetchArtistIntent(e.artist)}
                           onOpen={() => setOpenEvent(e)}
                           onToggleSaved={() => toggleSaved.mutate(e)}
                         />
@@ -4395,6 +4454,7 @@ function EventCard({
   loading,
   playingThis,
   onPlay,
+  onPrefetch,
   onOpen,
   onToggleSaved,
   venueMatch = false,
@@ -4411,6 +4471,7 @@ function EventCard({
   loading: boolean;
   playingThis: boolean;
   onPlay: () => void;
+  onPrefetch?: () => void;
   onOpen: () => void;
   onToggleSaved: () => void;
 }) {
@@ -4434,6 +4495,8 @@ function EventCard({
         <button
           type="button"
           onClick={onPlay}
+          onPointerDown={onPrefetch}
+          onMouseEnter={onPrefetch}
           aria-label={
             loading
               ? `Loading ${event.name} — tap to cancel`

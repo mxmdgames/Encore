@@ -1,3 +1,15 @@
+/
+  Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300
+/index.html
+  Cache-Control: public, max-age=0, s-maxage=60, stale-while-revalidate=300
+/sw.js
+  Cache-Control: public, max-age=0, must-revalidate
+/manifest.webmanifest
+  Cache-Control: public, max-age=3600
+/icon-192.png
+  Cache-Control: public, max-age=604800
+/icon-512.png
+  Cache-Control: public, max-age=604800
 /version.json
   Cache-Control: no-store
 /assets/*

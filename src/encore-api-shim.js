@@ -1059,6 +1059,17 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
 
     getArtistImages: async ({ artists }) => {
       const list = uniqArtists(artists, 36);
+      if (!list.length) return { images: [] };
+      // Batch first (one POST, server pool + resolution cache);
+      // per-artist fan-out only as fallback for older deploys.
+      try {
+        const r = await req("/photos", {
+          fetchImpl, method: "POST", cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ artists: list }),
+        });
+        if (Array.isArray(r.images)) return { images: r.images };
+      } catch { /* fall through */ }
       const fp = await fingerprint();
       const found = await mapPool(list, 4, async (artist) => {
         try {
@@ -1067,7 +1078,7 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
             r.image ?? r.images?.find((x) => x.artist === artist)?.image ?? r.images?.[0]?.image ?? null;
           return image ? { artist, image } : null;
         } catch {
-          return null; // card keeps its fallback tile
+          return null;
         }
       });
       return { images: found.filter(Boolean) };
@@ -1075,6 +1086,15 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
 
     getArtistMeta: async ({ artists }) => {
       const list = uniqArtists(artists, 36);
+      if (!list.length) return { meta: [] };
+      try {
+        const r = await req("/artist-info", {
+          fetchImpl, method: "POST", cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ artists: list }),
+        });
+        if (Array.isArray(r.meta)) return { meta: r.meta };
+      } catch { /* fall through */ }
       const fp = await fingerprint();
       const found = await mapPool(list, 4, async (artist) => {
         try {

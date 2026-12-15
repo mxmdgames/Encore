@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "node scripts/build-id.mjs",
     "dev": "vite",
-    "build": "tsc --noEmit && node scripts/check-function-count.mjs && node scripts/check-flags.mjs && node scripts/check-observability.mjs && node scripts/check-dead-branches.mjs && node scripts/build-id.mjs && vite build && node scripts/check-dist-headers.mjs && node scripts/check-served-analytics.mjs",
+    "build": "tsc --noEmit && node scripts/check-function-count.mjs && node scripts/check-flags.mjs && node scripts/check-observability.mjs && node scripts/check-dead-branches.mjs && node scripts/build-id.mjs && node scripts/make-icons.mjs && vite build && node scripts/check-dist-headers.mjs && node scripts/check-served-analytics.mjs",
     "check-function-count": "node scripts/check-function-count.mjs",
     "check-flags": "node scripts/check-flags.mjs",
     "check-observability": "node scripts/check-observability.mjs",

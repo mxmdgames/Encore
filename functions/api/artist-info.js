@@ -5,6 +5,9 @@ import { getArtistSchedule } from "../../lib/zz-source-adapters.js";
 import {
   cacheStore, freshnessOf, readCityCache, refilterBody, writeCityCache,
 } from "../../lib/city-cache.js";
+import {
+  cachedResolution, resolutionKeyText,
+} from "../../lib/resolution-cache.js";
 // iTunes metadata, exact-match only, gated by the iTunes provider flag
 // (off by default in prod: info:null, no upstream request). No
 // match/upstream fail = 200 {info:null} (shim hides the card) rather
@@ -70,7 +73,14 @@ export async function onRequestGet({ request, env }) {
   if (response) return response;
   const flags = providerFlags(env);
   const fingerprint = flagsFingerprint(flags);
-  const { info, status } = await getArtistInfoDetailed(params.artist, { country: storefront(params.country), flags });
+  const { body, cacheState } = await cachedResolution(env,
+    resolutionKeyText("info", params.artist,
+      { fp: fingerprint, extra: storefront(params.country) }),
+    () => getArtistInfoDetailed(params.artist,
+      { country: storefront(params.country), flags }),
+    (b) => b.status === "ok" ? "positive"
+      : b.status === "empty" ? "negative" : null);
+  const { info, status } = body;
   return json({ info, status, providers: flags, flagsFingerprint: fingerprint }, {
     cache: params.fp !== fingerprint
       ? "no-store"
@@ -79,5 +89,49 @@ export async function onRequestGet({ request, env }) {
           empty: status === "empty" || status === "degraded",
           positive: CACHE_POSITIVE_DAY,
         }),
+    headers: { "X-Encore-Cache": cacheState },
   });
+}
+
+// Batch card meta (optimization batch): one POST for a grid of
+// artists instead of per-card fan-out. Server-side pool of 4 over
+// the shared resolution cache, so repeat grids are Redis reads.
+// Body: {artists: string[<=36]} -> {meta:[{artist,genre,artwork}]}
+// (only found entries, same contract as shim getArtistMeta).
+export async function onRequestPost({ request, env }) {
+  let payload;
+  try { payload = await request.json(); } catch { payload = null; }
+  const artists = Array.isArray(payload?.artists)
+    ? [...new Set(payload.artists
+        .filter((a) => typeof a === "string" && a.trim())
+        .map((a) => a.trim().slice(0, 120)))].slice(0, 36)
+    : [];
+  if (!artists.length)
+    return json({ meta: [] }, { cache: "no-store" });
+  const flags = providerFlags(env);
+  const fingerprint = flagsFingerprint(flags);
+  const out = new Array(artists.length).fill(null);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(4, artists.length) }, async () => {
+      while (next < artists.length) {
+        const i = next++;
+        const artist = artists[i];
+        try {
+          const { body } = await cachedResolution(env,
+            resolutionKeyText("info", artist,
+              { fp: fingerprint, extra: storefront(null) }),
+            () => getArtistInfoDetailed(artist,
+              { country: storefront(null), flags }),
+            (b) => b.status === "ok" ? "positive"
+              : b.status === "empty" ? "negative" : null);
+          const info = body?.info;
+          if (info && (info.genre || info.artwork))
+            out[i] = { artist, genre: info.genre ?? null,
+              artwork: info.artwork ?? null };
+        } catch { /* card keeps fallback */ }
+      }
+    }));
+  return json({ meta: out.filter(Boolean), providers: flags,
+    flagsFingerprint: fingerprint }, { cache: "no-store" });
 }
