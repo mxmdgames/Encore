@@ -6,20 +6,13 @@ import { chargeCaller } from "../../lib/rate-limit.js";
 import { getPhoto } from "../../lib/photos.js";
 import { isGenericArtistName } from "../../lib/generic-gate.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
-import {
-  cachedResolution, resolutionKeyText,
-} from "../../lib/resolution-cache.js";
 
-// Shared resolution cache wrapper: photo URL positive 7d, genuine
-// empty 1d, down/degraded never cached here (CDN ladder bounds
-// those). fetchedAt is stamped at serve time, never cached.
+// UNOPTIMIZED (Kim, 2026-12-15): resolution-cached photos broke
+// rendering; resolve direct like pre-optimization. CDN cache ladder
+// below still bounds repeat cost. fetchedAt stamped at serve time.
 async function resolvePhoto(env, artist, flags) {
-  const { body, cacheState } = await cachedResolution(env,
-    resolutionKeyText("photo", artist, { fp: flagsFingerprint(flags) }),
-    () => getPhoto(artist, { flags }),
-    (b) => b.status === "ok" && b.image ? "positive"
-      : b.status === "empty" ? "negative" : null);
-  return { body, cacheState };
+  const body = await getPhoto(artist, { flags });
+  return { body, cacheState: "off" };
 }
 // One artist/call; hotlink provider CDN, never proxy bytes.
 // Negative-cache TTL ladder (zz-negative-cache-fix-1645 sections 3-4),

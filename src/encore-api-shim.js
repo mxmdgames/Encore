@@ -121,7 +121,7 @@ export const LINEUP_DEADLINE_MS = 15_000;
 // /photos; the route ignores its value. Bumping this + deploying mints
 // fresh CDN and browser keys for every artist at once — the portable
 // global photo purge. Old bundles keep the old epoch until they update.
-export const PHOTO_EPOCH = 1;
+export const PHOTO_EPOCH = 2;
 
 // Combine a caller signal (e.g. the lineup deadline) with the per-request
 // timeout: EITHER aborting cancels the fetch. (Choosing init.signal alone
@@ -1060,16 +1060,10 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
     getArtistImages: async ({ artists }) => {
       const list = uniqArtists(artists, 36);
       if (!list.length) return { images: [] };
-      // Batch first (one POST, server pool + resolution cache);
-      // per-artist fan-out only as fallback for older deploys.
-      try {
-        const r = await req("/photos", {
-          fetchImpl, method: "POST", cache: "no-store",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ artists: list }),
-        });
-        if (Array.isArray(r.images)) return { images: r.images };
-      } catch { /* fall through */ }
+      // UNOPTIMIZED (Kim, 2026-12-15): batch/resolution-cached photo
+      // path broke rendering on iPhone; back to the pre-optimization
+      // per-artist GET fan-out that worked. Working photos beat
+      // efficient photos.
       const fp = await fingerprint();
       const found = await mapPool(list, 4, async (artist) => {
         try {

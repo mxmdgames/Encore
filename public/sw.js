@@ -5,16 +5,15 @@
 //  - navigations: network-first, cached shell only as offline
 //    fallback (the shell then shows its own honest empty states).
 //  - /assets/* (hashed, immutable): cache-first.
-//  - images: stale-while-revalidate, trimmed to a small cap.
+//  - images: NOT intercepted (unoptimized 2026-12-15 — SW image
+//    caching broke photo rendering on iPhone; browser loads direct).
 //  - everything else same-origin GET: network-first w/ cache fallback.
 // Update flow: new SW skipWaiting + clients.claim; hashed assets
 // mean an old shell can never load a mismatched bundle, and the
 // next navigation fetches fresh HTML, so users are never stranded.
-const VERSION = "encore-sw-v1";
+const VERSION = "encore-sw-v2";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
-const IMAGES = `${VERSION}-images`;
-const IMAGE_CAP = 120;
 
 self.addEventListener("install", (e) => {
   e.waitUntil((async () => {
@@ -33,12 +32,6 @@ self.addEventListener("activate", (e) => {
   })());
 });
 
-async function trim(cacheName, cap) {
-  const cache = await caches.open(cacheName);
-  const keys = await cache.keys();
-  for (let i = 0; i < keys.length - cap; i++)
-    await cache.delete(keys[i]);
-}
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;
@@ -77,19 +70,5 @@ self.addEventListener("fetch", (e) => {
       return res;
     })());
     return;
-  }
-  if (req.destination === "image") {
-    e.respondWith((async () => {
-      const cache = await caches.open(IMAGES);
-      const hit = await cache.match(req);
-      const refresh = fetch(req).then((res) => {
-        if (res.ok || res.type === "opaque") {
-          cache.put(req, res.clone()).catch(() => {});
-          trim(IMAGES, IMAGE_CAP).catch(() => {});
-        }
-        return res;
-      }).catch(() => hit);
-      return hit ?? refresh;
-    })());
   }
 });
