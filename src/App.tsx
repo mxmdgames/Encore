@@ -2716,7 +2716,7 @@ export function App() {
                 )}
                 <p>
                   Show, artist, and ticket information comes from third-party sources (Songkick,
-                  Ticketmaster, Eventbrite, StubHub, JamBase, Dice; listed prices via Dice,
+                  Eventbrite, StubHub, JamBase, Dice; listed prices via Dice,
                   lowest resale prices via Vivid Seats
                   {providerCopy(providersSeen).homeFooter
                     ? `; ${providerCopy(providersSeen).homeFooter}`
