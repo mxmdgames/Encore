@@ -2766,8 +2766,13 @@ export function App() {
     return () => ro.disconnect();
   }, [dockOpen]);
 
+  // App shell: fixed-height dvh root, main scrolls internally, bottom
+  // stack (player + mobile nav) sits in normal flow. A position:fixed
+  // bottom bar detaches on iOS Safari while scrolling down (dynamic
+  // toolbar collapses, fixed element lags the visual viewport, gap
+  // opens below the nav until scroll-up); in-flow it cannot detach.
   return (
-    <div ref={appRootRef} className="flex min-h-dvh bg-black text-white">
+    <div ref={appRootRef} className="flex h-dvh overflow-hidden bg-black text-white">
       {/* Announcer pair: the shell's only live regions. Outside the toast,
           dock, nav, and dialog; never inert, never removed, never given
           React children — announce() writes textContent. */}
@@ -2785,7 +2790,7 @@ export function App() {
         aria-live="assertive"
         aria-atomic="true"
       />
-      <aside className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col gap-2 p-2 md:flex">
+      <aside className="hidden h-full w-72 shrink-0 flex-col gap-2 p-2 md:flex">
         <div className="rounded-lg bg-[#121212] px-4 pt-4 pb-2">
           <p className="text-2xl font-extrabold tracking-tight">
             Encore<span className="text-[#1db954]">.</span>
@@ -2859,10 +2864,8 @@ export function App() {
         </div>
       </aside>
 
-      <main
-        className="min-w-0 flex-1 p-2"
-        style={{ paddingBottom: "calc(var(--encore-stack-h) + 16px)" }}
-      >
+      <div className="flex min-w-0 flex-1 flex-col">
+      <main className="min-h-0 flex-1 overflow-y-auto px-2 pt-2 pb-4">
         <div className="spotify-scroll min-h-full rounded-lg bg-[linear-gradient(180deg,#1a2e22_0,#121212_320px)]">
           {openEvent ? (
             <EventDetail
@@ -4249,7 +4252,7 @@ export function App() {
       </div>
       )}
 
-      <div ref={stackRef} className="fixed inset-x-0 bottom-0 z-40 bg-black/95 backdrop-blur">
+      <div ref={stackRef} className="relative z-40 shrink-0 bg-black">
         {nowPlaying && currentTrack && showTapToPlay && (
           <button
             type="button"
@@ -4464,6 +4467,7 @@ export function App() {
           </button>
         </nav>
         <div className="hidden pb-safe md:block" />
+      </div>
       </div>
 
       {locationOpen && (

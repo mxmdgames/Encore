@@ -63,6 +63,10 @@ body {
     "Helvetica Neue", Helvetica, Arial, system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
+  /* App shell (h-dvh root, internal main scroll): the document itself
+     never scrolls, so stop iOS rubber-banding it and opening a gap
+     under the bottom nav. */
+  overscroll-behavior-y: none;
 }
 
 @layer base {
