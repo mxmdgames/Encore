@@ -224,7 +224,14 @@ const REQUIRED_CATCH_ALL_HEADERS = [
 ];
 // Hosts are case-insensitive in CSP and Permissions-Policy, so the
 // ban must be too: https://W.SOUNDCLOUD.COM is a working embed origin.
-const BANNED_EMBED_HOSTS = /soundcloud\.com|bandcamp\.com/i;
+// 2026-12-15 enabling decision (artifact parity): exact embed hosts
+// w.soundcloud.com + bandcamp.com are allowed; any other SC/BC host
+// (subdomains, lookalikes) stays banned.
+const BANNED_EMBED_HOSTS = /(?:[a-z0-9-]+\.)?(?:soundcloud|bandcamp)\.com/i;
+const ALLOWED_EMBED_HOSTS = new Set(["w.soundcloud.com", "bandcamp.com"]);
+const hasBannedEmbedHost = (value) =>
+  [...String(value).matchAll(/(?:[a-z0-9-]+\.)?(?:soundcloud|bandcamp)\.com/gi)]
+    .some((m) => !ALLOWED_EMBED_HOSTS.has(m[0].toLowerCase()));
 // frame-src falls back to child-src, then default-src, so a
 // scheme-only or wildcard source in any of the three allows embeds
 // from any host without naming SoundCloud/Bandcamp. (img-src /
@@ -366,7 +373,7 @@ export function checkCsp(headersText, vercelText) {
 
   for (const [where, parsed] of [["public/_headers", cf], ["vercel.json", vc]]) {
     for (const { source, key, value } of parsed.occurrences) {
-      if (BANNED_EMBED_HOSTS.test(value))
+      if (hasBannedEmbedHost(value))
         errors.push(
           `${where}: ${key} on ${source} allows SoundCloud/Bandcamp while those providers are off (Stage A CSP trim)`,
         );

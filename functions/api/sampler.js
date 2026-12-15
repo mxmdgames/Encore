@@ -1,6 +1,8 @@
 import { json, requireParams, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib/http.js";
 import { getSamplerDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
+import { soundcloudAudio, bandcampAudio } from "../../lib/embeds.js";
+import { normName } from "../../lib/itunes.js";
 // Stage A: all providers default OFF in prod (lib/provider-flags.js);
 // with iTunes off this returns tracks:[] + sourcesChecked:[] and makes
 // no upstream request. Degrade-don't-error: upstream failure = 200
@@ -25,6 +27,25 @@ export async function onRequestGet({ request, env }) {
   const flags = providerFlags(env);
   const limit = Math.min(5, Math.max(1, Number(params.limit) || 5));
   const { body } = await getSamplerDetailed(params.artist, { country: storefront(params.country), limit, flags });
+  // Artifact parity: SoundCloud/Bandcamp full-track embeds append after
+  // iTunes previews (exact-artist guarded in lib/embeds.js).
+  if (flags.soundcloud || flags.bandcamp) {
+    const known = new Set(body.tracks.map((t) => normName(t.title)));
+    const [sc, bc] = await Promise.all([
+      flags.soundcloud ? soundcloudAudio(params.artist).catch(() => []) : [],
+      flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => []) : [],
+    ]);
+    const seen = new Set(body.tracks.map((t) => `${normName(t.title)}|${t.kind}`));
+    for (const t of [...sc, ...bc]) {
+      const k = `${normName(t.title)}|${t.kind}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      body.tracks.push(t);
+      if (!body.sourcesUsed.includes(t.source)) body.sourcesUsed.push(t.source);
+    }
+    if (body.tracks.length && body.status === "empty") body.status = "partial";
+    if (body.tracks.length && body.coverage === "none") body.coverage = "partial";
+  }
   const cache = params.fp !== flagsFingerprint(flags)
     ? "no-store"
     : outcomeCache({
