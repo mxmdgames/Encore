@@ -16,3 +16,16 @@ export function shouldSkipSilentEmbed(opts: {
   confirmed: boolean;
   hasNext: boolean;
 }): boolean;
+export const MAX_CONSECUTIVE_SKIPS: number;
+export function skipAfterFailure(opts: {
+  consecutiveFailures: number;
+  hasNext: boolean;
+}): "advance" | "stop";
+export const NATIVE_STALL_MS: number;
+export function nativeStallVerdict(opts: {
+  intentPlaying: boolean;
+  ended: boolean;
+  msSinceAudibleProgress: number;
+  msSinceLoadProgress: number;
+  readyState: number;
+}): boolean;

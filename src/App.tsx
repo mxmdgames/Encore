@@ -104,8 +104,10 @@ import {
 } from "./encore-updates.js";
 import {
   embedAdvanceDelayMs,
+  nativeStallVerdict,
   nextIndex,
   shouldSkipSilentEmbed,
+  skipAfterFailure,
 } from "./encore-player-chain.js";
 import {
   claimDisplayedArtists,
@@ -903,6 +905,21 @@ export function App() {
   const [cardLoadingId, setCardLoadingId] = useState<string | null>(null);
   const [dockArtBroken, setDockArtBroken] = useState(false);
   const skipCountRef = useRef(0);
+  // Dead-track skipping: tracks skipped for not playing stay in the
+  // queue listing, marked. Intent + progress clocks feed the native
+  // stall watchdog (a hung stream fires no error event — without a
+  // watchdog it buffers in silence forever).
+  const [skippedKeys, setSkippedKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const playIntentRef = useRef(false);
+  const audibleClockRef = useRef({ key: "", at: 0, currentTime: 0 });
+  const loadClockRef = useRef({ key: "", at: 0, bufferedEnd: 0 });
+  function resetStallClocks(key: string) {
+    const now = Date.now();
+    audibleClockRef.current = { key, at: now, currentTime: 0 };
+    loadClockRef.current = { key, at: now, bufferedEnd: 0 };
+  }
   const playGenRef = useRef(0);
   const cardFetchGenRef = useRef(0);
   const [priceMap, setPriceMap] = useState<Record<string, { price: number; url: string }>>({});
@@ -1873,6 +1890,8 @@ export function App() {
     setDockArtBroken(false);
     setEmbedNeedsTapKey(null);
     if (embedMode(track)) setEmbedConfirmedKey(null);
+    playIntentRef.current = true;
+    resetStallClocks(track.key);
     const audio = audioRef.current;
     const gen = ++playGenRef.current;
     setProgress({ current: 0, duration: track.kind === "preview" ? 30 : 0 });
@@ -1885,7 +1904,23 @@ export function App() {
       void audio.play().catch((err: unknown) => {
         if (gen !== playGenRef.current) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setShowTapToPlay(true);
+        // Autoplay-policy rejection is not a dead track — skipping
+        // would fail identically on every next track. Surface the
+        // tap. Any other rejection (unsupported/dead stream) is a
+        // track that won't play: route through the same fallback /
+        // skip path as a media error instead of stalling on
+        // tap-to-play. Deferred a tick so nowPlayingRef has
+        // committed the track this play() belongs to.
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          setShowTapToPlay(true);
+          return;
+        }
+        setTimeout(() => {
+          if (gen !== playGenRef.current) return;
+          const np = nowPlayingRef.current;
+          if (np?.tracks[np.index]?.key === track.key) handleAudioError();
+          else setShowTapToPlay(true);
+        }, 0);
       });
     } else if (audio) {
       audio.pause();
@@ -1924,6 +1959,7 @@ export function App() {
     const track = playable[startIndex];
     if (!track) return;
     skipCountRef.current = 0;
+    setSkippedKeys(new Set());
     setPlayerNote(null);
     startTrack(track);
     // No phantom playing: native audio flips playing on onPlaying;
@@ -1959,6 +1995,43 @@ export function App() {
     });
   }
 
+  // A track that won't play (error, stall, silent embed) is marked
+  // in the queue and auto-skipped with a brief disclosure. The
+  // consecutive-failure cap stops a dead queue (offline / provider
+  // down, repeat on) from skip-looping forever; it resets whenever
+  // a track actually sounds or finishes, so it is a streak cap,
+  // never cumulative across a healthy session.
+  function failCurrentTrack() {
+    const np = nowPlayingRef.current;
+    const track = np?.tracks[np.index];
+    if (!np || !track) return;
+    setSkippedKeys((prev) =>
+      prev.has(track.key) ? prev : new Set(prev).add(track.key),
+    );
+    skipCountRef.current += 1;
+    const hasNext =
+      np.index + 1 < np.tracks.length ||
+      (repeatQueueRef.current && np.tracks.length > 1);
+    if (
+      skipAfterFailure({
+        consecutiveFailures: skipCountRef.current,
+        hasNext,
+      }) === "stop"
+    ) {
+      playIntentRef.current = false;
+      audioRef.current?.pause();
+      setPlayerNote(
+        hasNext
+          ? "Several tracks wouldn't play — tap play to retry, or pick another track."
+          : `Couldn't play “${track.title}” — tap another track.`,
+      );
+      setNowPlaying({ ...np, playing: false });
+      return;
+    }
+    setPlayerNote(`Couldn't play “${track.title}” — skipped to the next track.`);
+    advance(1);
+  }
+
   // Fall-through: a dead stream tries the alternate source for the same
   // song first, then skips to the next track (capped). The user hears
   // music, not an error.
@@ -1991,6 +2064,7 @@ export function App() {
       !altTriedRef.current.has(track.key)
     ) {
       altTriedRef.current.add(track.key);
+      resetStallClocks(track.key);
       audio.src = track.altAudioUrl;
       // Generation guard (zz-ios-audio-state-1725 §4): the retry is a
       // new play intent — it invalidates any pending earlier catch, and
@@ -2000,7 +2074,12 @@ export function App() {
       void audio.play().catch((err: unknown) => {
         if (gen !== playGenRef.current) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setShowTapToPlay(true);
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          setShowTapToPlay(true);
+          return;
+        }
+        // Alternate stream is dead too: fall through to the skip.
+        failCurrentTrack();
       });
       setPlayerNote(`Switched to ${track.altSource ?? "alternate"} stream.`);
       setNowPlaying({
@@ -2013,14 +2092,7 @@ export function App() {
       });
       return;
     }
-    skipCountRef.current += 1;
-    if (skipCountRef.current > 3 || np.index + 1 >= np.tracks.length) {
-      setPlayerNote("That stream wouldn't play — tap another track.");
-      setNowPlaying({ ...np, playing: false });
-      return;
-    }
-    setPlayerNote(`Couldn't play “${track.title}” — skipped to the next track.`);
-    advance(1);
+    failCurrentTrack();
   }
 
   // Prefetch on intent (optimization batch): pointerdown/hover on a
@@ -2339,6 +2411,21 @@ export function App() {
     if (!nowPlaying) return;
     const track = nowPlaying.tracks[nowPlaying.index];
     if (!track) return;
+    // Manual resume is the retry affordance after a skip-stop:
+    // fresh failure streak, un-mark this track, restart clocks.
+    if (!nowPlaying.playing) {
+      skipCountRef.current = 0;
+      playIntentRef.current = true;
+      resetStallClocks(track.key);
+      setSkippedKeys((prev) => {
+        if (!prev.has(track.key)) return prev;
+        const next = new Set(prev);
+        next.delete(track.key);
+        return next;
+      });
+    } else {
+      playIntentRef.current = false;
+    }
     if (embedMode(track)) {
       if (isProviderSource(track.source, "soundcloud")) {
         // Persistent iframe: pause/play in place through the Widget
@@ -2364,7 +2451,11 @@ export function App() {
       void audio.play().catch((err: unknown) => {
         if (gen !== playGenRef.current) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setShowTapToPlay(true);
+        if (err instanceof DOMException && err.name === "NotAllowedError") {
+          setShowTapToPlay(true);
+          return;
+        }
+        failCurrentTrack();
       });
       setShowTapToPlay(false);
     }
@@ -2383,6 +2474,7 @@ export function App() {
     // resolution must not resurrect playback after the user stopped.
     ++cardFetchGenRef.current;
     ++mixGenRef.current;
+    playIntentRef.current = false;
     setMixState(null);
     setCardLoadingId(null);
     const audio = audioRef.current;
@@ -2441,12 +2533,15 @@ export function App() {
       if (data?.method === "ready") {
         armEmbedWidget();
       } else if (data?.method === "play") {
+        // Confirmed sound resets the dead-track failure streak.
+        skipCountRef.current = 0;
         setEmbedConfirmedKey(track.key);
         setEmbedNeedsTapKey(null);
         if (!np.playing) setNowPlaying({ ...np, playing: true });
       } else if (data?.method === "pause") {
         if (np.playing) setNowPlaying({ ...np, playing: false });
       } else if (data?.method === "finish") {
+        skipCountRef.current = 0;
         advance(1);
       }
     };
@@ -2483,10 +2578,7 @@ export function App() {
           hasNext: np.index + 1 < np.tracks.length || repeatQueueRef.current,
         })
       ) {
-        setPlayerNote(
-          `“${currentTrack.title}” wouldn't autoplay — skipped to the next track.`,
-        );
-        advance(1);
+        failCurrentTrack();
         return;
       }
       setEmbedNeedsTapKey(key);
@@ -2494,6 +2586,39 @@ export function App() {
     }, 3000);
     return () => clearTimeout(t);
   }, [nowPlaying?.playing, currentTrack?.key, currentTrack?.embedUrl, embedConfirmedKey]);
+
+  // Native stall watchdog: a hung stream (dead signed URL, HLS
+  // segment that never lands, preview host that accepts and never
+  // sends) fires no error event and used to buffer in silence
+  // forever. Poll the progress clocks: skip only when neither
+  // audible progress nor load progress has moved for the bound —
+  // a slow connection still downloading is never skipped. A
+  // paused element (user or OS interruption) is never skipped.
+  useEffect(() => {
+    if (!nowPlaying || embedMode(currentTrack) || !currentTrack?.audioUrl)
+      return;
+    const key = currentTrack.key;
+    const id = setInterval(() => {
+      const np = nowPlayingRef.current;
+      const audio = audioRef.current;
+      if (!np || !audio || np.tracks[np.index]?.key !== key) return;
+      if (audio.paused) return;
+      const now = Date.now();
+      if (
+        nativeStallVerdict({
+          intentPlaying: playIntentRef.current,
+          ended: audio.ended,
+          msSinceAudibleProgress: now - audibleClockRef.current.at,
+          msSinceLoadProgress: now - loadClockRef.current.at,
+          readyState: audio.readyState,
+        })
+      )
+        failCurrentTrack();
+    }, 1000);
+    return () => clearInterval(id);
+    // failCurrentTrack reads refs + setState only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nowPlaying?.index, currentTrack?.key, currentTrack?.audioUrl]);
 
   // Playlist chain (2026-12-15): auto-advance across every
   // provider with no tap between songs. Native = ended event,
@@ -3023,10 +3148,13 @@ export function App() {
                             className="min-w-0 flex-1 text-left"
                             aria-label={`Play ${t.title} by ${t.artist}`}
                           >
-                            <span className={`block truncate text-sm font-medium ${i === nowPlaying.index ? "text-[#1db954]" : ""}`}>
+                            <span className={`block truncate text-sm font-medium ${i === nowPlaying.index ? "text-[#1db954]" : skippedKeys.has(t.key) ? "text-[#727272]" : ""}`}>
                               {t.artist} — {t.title}
                             </span>
                             <span className="block truncate text-xs text-[#b3b3b3]">
+                              {skippedKeys.has(t.key)
+                                ? "Skipped — couldn't play · "
+                                : ""}
                               {t.event
                                 ? `${fmtDate(t.event.date)}${fmtTime(t.event.time) ? ` · ${fmtTime(t.event.time)}` : ""} · ${venueLabel(t.event)}${t.event.price ? ` · ${t.event.priceFrom ? "from " : ""}${fmtPrice(t.event.price)}` : ""}`
                                 : ""}
@@ -3846,19 +3974,64 @@ export function App() {
       <audio
         ref={audioRef}
         preload="none"
-        onPlaying={() => {
+        onPlaying={(e) => {
+          // Confirmed sound resets the dead-track failure streak
+          // and both stall clocks.
+          skipCountRef.current = 0;
+          const now = Date.now();
+          audibleClockRef.current = {
+            ...audibleClockRef.current,
+            at: now,
+            currentTime: e.currentTarget.currentTime,
+          };
+          loadClockRef.current = { ...loadClockRef.current, at: now };
           setNowPlaying((np) =>
             np && !embedMode(np.tracks[np.index]) ? { ...np, playing: true } : np,
           );
           // A stale "Buffering…" beside a Playing state word contradicts
           // itself (and costs a stack row); real playback clears it.
-          setPlayerNote((note) => (note === "Buffering…" ? null : note));
+          // Same for a skip disclosure once the next track sounds.
+          setPlayerNote((note) =>
+            note === "Buffering…" || note?.includes("skipped to the next track")
+              ? null
+              : note,
+          );
         }}
         onWaiting={() => setPlayerNote("Buffering…")}
-        onEnded={() => advance(1)}
+        onProgress={(e) => {
+          // Buffered range growing = load progress; the watchdog
+          // never skips a track that is still downloading.
+          const a = e.currentTarget;
+          try {
+            if (a.buffered.length > 0) {
+              const end = a.buffered.end(a.buffered.length - 1);
+              if (end > loadClockRef.current.bufferedEnd + 0.25)
+                loadClockRef.current = {
+                  ...loadClockRef.current,
+                  at: Date.now(),
+                  bufferedEnd: end,
+                };
+            }
+          } catch {
+            // buffered can throw mid-seek on some engines; nicety only
+          }
+        }}
+        onCanPlay={() => {
+          loadClockRef.current = { ...loadClockRef.current, at: Date.now() };
+        }}
+        onEnded={() => {
+          skipCountRef.current = 0;
+          advance(1);
+        }}
         onError={handleAudioError}
         onTimeUpdate={(e) => {
           const a = e.currentTarget;
+          if (a.currentTime > audibleClockRef.current.currentTime + 0.2)
+            audibleClockRef.current = {
+              ...audibleClockRef.current,
+              at: Date.now(),
+              currentTime: a.currentTime,
+            };
           setProgress({
             current: a.currentTime,
             duration:
@@ -4048,6 +4221,11 @@ export function App() {
             onLoad={() => {
               if (isProviderSource(currentTrack.source, "soundcloud"))
                 armEmbedWidget();
+            }}
+            onError={() => {
+              // Embed document itself failed to load while it was
+              // supposed to be playing: that track won't play.
+              if (nowPlayingRef.current?.playing) failCurrentTrack();
             }}
             className={`w-full border-0 ${isProviderSource(currentTrack.source, "bandcamp") ? "h-[120px]" : "h-[166px]"}`}
           />

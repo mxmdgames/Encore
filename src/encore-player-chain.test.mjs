@@ -1,7 +1,15 @@
 // Playlist chain: embed end-timer decisions + advance indexing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { embedAdvanceDelayMs, nextIndex, shouldSkipSilentEmbed } from "./encore-player-chain.js";
+import {
+  embedAdvanceDelayMs,
+  MAX_CONSECUTIVE_SKIPS,
+  nativeStallVerdict,
+  NATIVE_STALL_MS,
+  nextIndex,
+  shouldSkipSilentEmbed,
+  skipAfterFailure,
+} from "./encore-player-chain.js";
 
 test("bandcamp advances on duration + load margin", () => {
   assert.equal(
@@ -38,4 +46,88 @@ test("silent SC embed auto-skips only with a next track; BC never", () => {
   assert.equal(shouldSkipSilentEmbed({ source: "SoundCloud", confirmed: false, hasNext: false }), false);
   assert.equal(shouldSkipSilentEmbed({ source: "SoundCloud", confirmed: true, hasNext: true }), false);
   assert.equal(shouldSkipSilentEmbed({ source: "Bandcamp", confirmed: false, hasNext: true }), false);
+});
+
+test("dead track advances while a next track exists and streak is under cap", () => {
+  assert.equal(skipAfterFailure({ consecutiveFailures: 1, hasNext: true }), "advance");
+  assert.equal(
+    skipAfterFailure({ consecutiveFailures: MAX_CONSECUTIVE_SKIPS - 1, hasNext: true }),
+    "advance",
+  );
+});
+
+test("skip loop guard: cap stops the streak, queue end stops immediately", () => {
+  assert.equal(
+    skipAfterFailure({ consecutiveFailures: MAX_CONSECUTIVE_SKIPS, hasNext: true }),
+    "stop",
+  );
+  assert.equal(
+    skipAfterFailure({ consecutiveFailures: MAX_CONSECUTIVE_SKIPS + 5, hasNext: true }),
+    "stop",
+  );
+  assert.equal(skipAfterFailure({ consecutiveFailures: 1, hasNext: false }), "stop");
+});
+
+test("stall verdict: hung stream with no audible or load progress skips", () => {
+  assert.equal(
+    nativeStallVerdict({
+      intentPlaying: true,
+      ended: false,
+      msSinceAudibleProgress: NATIVE_STALL_MS,
+      msSinceLoadProgress: NATIVE_STALL_MS,
+      readyState: 0,
+    }),
+    true,
+  );
+});
+
+test("stall verdict: slow buffering with load progress never skips", () => {
+  assert.equal(
+    nativeStallVerdict({
+      intentPlaying: true,
+      ended: false,
+      msSinceAudibleProgress: 60000,
+      msSinceLoadProgress: 500,
+      readyState: 2,
+    }),
+    false,
+  );
+  // Within the bound, nothing skips yet.
+  assert.equal(
+    nativeStallVerdict({
+      intentPlaying: true,
+      ended: false,
+      msSinceAudibleProgress: NATIVE_STALL_MS - 1,
+      msSinceLoadProgress: NATIVE_STALL_MS - 1,
+      readyState: 0,
+    }),
+    false,
+  );
+});
+
+test("stall verdict: frozen currentTime at readyState>=3 is a silent stall", () => {
+  assert.equal(
+    nativeStallVerdict({
+      intentPlaying: true,
+      ended: false,
+      msSinceAudibleProgress: NATIVE_STALL_MS + 1000,
+      msSinceLoadProgress: 100,
+      readyState: 4,
+    }),
+    true,
+  );
+});
+
+test("stall verdict: paused intent or ended track never skips", () => {
+  const hung = {
+    ended: false,
+    msSinceAudibleProgress: 60000,
+    msSinceLoadProgress: 60000,
+    readyState: 0,
+  };
+  assert.equal(nativeStallVerdict({ ...hung, intentPlaying: false }), false);
+  assert.equal(
+    nativeStallVerdict({ ...hung, intentPlaying: true, ended: true }),
+    false,
+  );
 });

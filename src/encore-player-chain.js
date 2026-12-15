@@ -53,6 +53,58 @@ export function shouldSkipSilentEmbed({ source, confirmed, hasNext }) {
 }
 
 /**
+ * Dead-track skipping (2026-12-15: "We need to skip songs that
+ * won't play"). A track that errors, stalls, or stays silent
+ * auto-advances, but a queue where everything is dead (offline,
+ * provider down) must stop gracefully instead of skip-looping
+ * forever — especially with repeat on. Cap consecutive failures;
+ * any track that actually sounds (or finishes) resets the count,
+ * so the cap is on a failure streak, never cumulative.
+ */
+export const MAX_CONSECUTIVE_SKIPS = 10;
+
+/**
+ * After a failure, advance or stop? `consecutiveFailures` counts
+ * the failure being handled (1 = first in the streak). Advance
+ * only while a next track exists and the streak is under the cap.
+ */
+export function skipAfterFailure({ consecutiveFailures, hasNext }) {
+  if (!hasNext) return "stop";
+  if (!Number.isFinite(consecutiveFailures) || consecutiveFailures < 1)
+    return "advance";
+  return consecutiveFailures >= MAX_CONSECUTIVE_SKIPS ? "stop" : "advance";
+}
+
+/**
+ * Native <audio> stall bound: no audible progress AND no load
+ * progress for this long = the track will not play; skip it.
+ * Load progress (buffered range growing) resets the load clock,
+ * so a slow connection that is still downloading is never
+ * skipped merely for buffering. But once the element claims it
+ * can play through (readyState >= 3) while currentTime stays
+ * frozen, buffering is no longer the explanation — that is a
+ * silent stall and skips on the audible clock alone.
+ */
+export const NATIVE_STALL_MS = 6000;
+
+export function nativeStallVerdict({
+  intentPlaying,
+  ended,
+  msSinceAudibleProgress,
+  msSinceLoadProgress,
+  readyState,
+}) {
+  if (!intentPlaying || ended) return false;
+  if (!Number.isFinite(msSinceAudibleProgress)) return false;
+  if (msSinceAudibleProgress < NATIVE_STALL_MS) return false;
+  if (Number(readyState) >= 3) return true;
+  return (
+    Number.isFinite(msSinceLoadProgress) &&
+    msSinceLoadProgress >= NATIVE_STALL_MS
+  );
+}
+
+/**
  * Next queue index for an advance step. Returns -1 when the queue
  * ends (caller stops, unless repeat wraps). Manual next/prev and
  * auto-advance share this so UI disabled-states stay truthful.

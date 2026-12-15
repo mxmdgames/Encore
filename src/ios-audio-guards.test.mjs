@@ -77,3 +77,22 @@ test("startTrack and toggle resume keep their generation guards", () => {
     assert.match(body, /err\.name === "AbortError"/, name);
   }
 });
+
+test("dead tracks auto-skip: error, stall watchdog, and silent embed share failCurrentTrack", () => {
+  // Media error falls through alt/embed, then skips (never stalls).
+  assert.match(fnBody("handleAudioError"), /failCurrentTrack\(\);/);
+  // play() rejection: autoplay policy shows the tap; a dead stream
+  // routes to the skip path instead of stalling on tap-to-play.
+  const start = fnBody("startTrack");
+  assert.match(start, /err\.name === "NotAllowedError"/);
+  assert.match(start, /handleAudioError\(\)/);
+  // Stall watchdog polls the pure verdict; paused never skips.
+  assert.match(src, /nativeStallVerdict\(\{/);
+  assert.match(src, /if \(audio\.paused\) return;/);
+  // Loop guard + skipped marking live in the shared failure path.
+  const fail = fnBody("failCurrentTrack");
+  assert.match(fail, /skipAfterFailure\(\{/);
+  assert.match(fail, /setSkippedKeys/);
+  // Confirmed sound resets the failure streak (cap is not cumulative).
+  assert.match(src, /onPlaying=\{\(e\) => \{[^}]*skipCountRef\.current = 0;/s);
+});
