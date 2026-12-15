@@ -864,7 +864,9 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
       };
     }
     const [sampler, info] = await Promise.allSettled([
-      get(`/sampler${qs({ artist, fp })}`, legOpts),
+      // v=2: native-stream tracks (2026-12-15) — busts day-cached
+      // embed-only sampler bodies from before the iOS autoplay fix.
+      get(`/sampler${qs({ artist, fp, v: 2 })}`, legOpts),
       get(`/artist-info${qs({ artist, fp })}`, legOpts),
     ]);
     const tracks =
