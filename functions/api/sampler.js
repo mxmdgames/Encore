@@ -7,6 +7,9 @@ import {
 import { apiDegraded, chargeCaller } from "../../lib/rate-limit.js";
 import { normName } from "../../lib/itunes.js";
 import { cachedResolution, resolutionKeyText } from "../../lib/resolution-cache.js";
+import {
+  countUsage, recordScError, scBreakerState, usageStore,
+} from "../../lib/usage-meter.js";
 // Stage A: all providers default OFF in prod (lib/provider-flags.js);
 // with iTunes off this returns tracks:[] + sourcesChecked:[] and makes
 // no upstream request. Degrade-don't-error: upstream failure = 200
@@ -45,7 +48,28 @@ export async function onRequestGet({ request, env, now }) {
         { error: { code: "rate_limited", message: "Slow down" } },
         { status: 429, headers: { "Retry-After": String(gate.retryAfterSec) } },
       );
-    const stream = await resolveNativeStream(parsed.pageUrl).catch(() => null);
+    // SoundCloud daily-cap circuit breaker (lib/usage-meter.js):
+    // open = no new SC stream resolutions today; the client's
+    // audio-error path falls to embed/preview twins/next track,
+    // so the playlist never goes silent. Bandcamp unaffected.
+    // Metering fails open — Redis trouble never blocks playback.
+    const store = usageStore(env);
+    if (parsed.provider === "soundcloud") {
+      const breaker = await scBreakerState(store, env,
+        { nowMs: now ?? Date.now() });
+      if (breaker.open) {
+        await countUsage(store, { breaker_fallbacks: 1 },
+          { nowMs: now ?? Date.now() });
+        return apiError(502, "upstream", "Stream unavailable");
+      }
+      await countUsage(store, { sc_streams: 1 },
+        { nowMs: now ?? Date.now() });
+    }
+    const stream = await resolveNativeStream(parsed.pageUrl, {
+      onUpstreamError: parsed.provider === "soundcloud"
+        ? () => { recordScError(store, { nowMs: now ?? Date.now() }); }
+        : undefined,
+    }).catch(() => null);
     if (!stream) return apiError(502, "upstream", "Stream unavailable");
     return new Response(null, {
       status: 302,
@@ -67,10 +91,12 @@ export async function onRequestGet({ request, env, now }) {
   const { body, cacheState } = await cachedResolution(env,
     resolutionKeyText("sampler", params.artist,
       { fp: flagsFingerprint(flags), extra: `${storefront(params.country)}|${limit}` }),
-    () => resolveSampler(params, flags, limit),
-    (b) => b.status === "down" ? null
+    () => resolveSampler(params, flags, limit, env, now),
+    // Breaker-open bodies are preview-first degradations: never
+    // cement them in the 7-day resolution cache.
+    (b) => b.status === "down" || b.scBreakerOpen ? null
       : b.tracks.length ? "positive" : "negative");
-  const cache = params.fp !== flagsFingerprint(flags)
+  const cache = params.fp !== flagsFingerprint(flags) || body.scBreakerOpen
     ? "no-store"
     : outcomeCache({
         failed: body.status === "down",
@@ -80,16 +106,36 @@ export async function onRequestGet({ request, env, now }) {
   return json(body, { cache, headers: { "X-Encore-Cache": cacheState } });
 }
 
-async function resolveSampler(params, flags, limit) {
+async function resolveSampler(params, flags, limit, env, now) {
+  const store = usageStore(env);
+  const nowMs = now ?? Date.now();
   const { body } = await getSamplerDetailed(params.artist, { country: storefront(params.country), limit, flags });
   // Artifact parity: SoundCloud/Bandcamp full-track embeds append after
   // iTunes previews (exact-artist guarded in lib/embeds.js).
   if (flags.soundcloud || flags.bandcamp) {
     const known = new Set(body.tracks.map((t) => normName(t.title)));
+    // Circuit breaker: open -> skip the SoundCloud leg entirely;
+    // iTunes previews (already in body) + Bandcamp fulls carry
+    // the sampler, previews honestly labeled kind:"preview".
+    const breaker = flags.soundcloud
+      ? await scBreakerState(store, env, { nowMs })
+      : { open: false };
+    if (breaker.open) body.scBreakerOpen = true;
     const [sc, bc] = await Promise.all([
-      flags.soundcloud ? soundcloudAudio(params.artist).catch(() => []) : [],
+      flags.soundcloud && !breaker.open
+        ? soundcloudAudio(params.artist, {
+            onUpstreamError: () => { recordScError(store, { nowMs }); },
+          }).catch(() => [])
+        : [],
       flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => []) : [],
     ]);
+    await countUsage(store, {
+      sc_resolutions: flags.soundcloud && !breaker.open ? 1 : 0,
+      breaker_fallbacks: breaker.open ? 1 : 0,
+      bandcamp_fulls: bc.filter((t) => t.kind === "full").length,
+      itunes_previews: body.tracks.filter(
+        (t) => t.source === "iTunes" && t.kind === "preview").length,
+    }, { nowMs });
     const seen = new Set(body.tracks.map((t) => `${normName(t.title)}|${t.kind}`));
     // Full-track durations: Bandcamp/SoundCloud embeds expose none,
     // and the client needs duration to auto-advance the playlist
@@ -147,6 +193,11 @@ async function resolveSampler(params, flags, limit) {
     }
     if (body.tracks.length && body.status === "empty") body.status = "partial";
     if (body.tracks.length && body.coverage === "none") body.coverage = "partial";
+  } else {
+    await countUsage(store, {
+      itunes_previews: body.tracks.filter(
+        (t) => t.source === "iTunes" && t.kind === "preview").length,
+    }, { nowMs });
   }
   return body;
 }

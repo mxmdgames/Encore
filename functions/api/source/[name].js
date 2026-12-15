@@ -57,6 +57,7 @@ import {
   refundGlobalFanout, singleflight,
 } from "../../../lib/rate-limit.js";
 import { incrementCounter } from "../../../lib/observability.js";
+import { countUsage } from "../../../lib/usage-meter.js";
 import { unknownLaneBounds } from "../../../lib/search-bounds.js";
 import {
   acquireRefreshLock, cacheStore, freshnessOf, readCityCache,
@@ -209,6 +210,11 @@ export async function onRequestGet({ request, params, env, now }) {
   const store = cacheStore(env);
   if (store && !force) {
     const hit = await readCityCache(store, key, { nowMs });
+    // Aggregate daily usage counters (lib/usage-meter.js);
+    // fail-open, counts only.
+    countUsage(store,
+      hit?.body ? { city_cache_hits: 1 } : { city_cache_misses: 1 },
+      { nowMs }).catch(() => {});
     if (hit?.body) {
       const { ageMs, fresh } = freshnessOf(hit.entry, nowMs);
       const body = {

@@ -1,6 +1,7 @@
 import { apiError, json } from "../../lib/http.js";
 import { cronAuthorized, runUpdatesCheck } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
+import { runUsageReport } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
   callerWindowId, chargeWindowCounter,
@@ -102,7 +103,14 @@ export async function onRequestGet({ request, env }) {
       const cache = await warmCityCache({
         store, env, sourceImpl: getSourceEvents,
       }).catch(() => ({ warmed: 0, failures: 1 }));
-      return json({ ok: true, ...stats, cache });
+      // Same daily run: aggregate usage report for yesterday
+      // (SoundCloud cap/breaker/fallbacks/cache/subscribers).
+      // Dry-run logs to Redis until USAGE_REPORT_TO +
+      // RESEND_API_KEY are set; never blocks the checker.
+      const usage = await runUsageReport({
+        store, env, subscribers: stats.subscribers,
+      }).catch(() => ({ usageReport: "error" }));
+      return json({ ok: true, ...stats, cache, ...usage });
     } catch {
       return apiError(502, "check_failed", "Check failed");
     }

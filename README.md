@@ -109,6 +109,8 @@ committed, never pasted into docs or chat.
 | `RESEND_API_KEY` | Secret: enables confirmation/digest email sending via Resend; absent → dry-run, no email sent | secret (optional) | dashboard env, marked sensitive (optional) |
 | `UPDATES_FROM` | Optional sender identity override for update emails | dashboard env (optional) | dashboard env (optional) |
 | `UPDATES_BASE_URL` | Optional link-base override for confirm/unsubscribe URLs in update emails | dashboard env (optional) | dashboard env (optional) |
+| `ENCORE_SC_DAILY_CAP` | Optional SoundCloud daily stream self-cap for the usage circuit breaker (`lib/usage-meter.js`); default 1400 (under the API's 1500/day). At the cap, resolutions go iTunes-preview-first, Bandcamp fulls still allowed | dashboard env (optional) | dashboard env (optional) |
+| `USAGE_REPORT_TO` | Daily aggregate usage-report recipient (owner inbox; never commit a value). Report rides the 9 AM checker cron; sending also needs `RESEND_API_KEY` + `UPDATES_FROM`, absent any → dry-run Redis log | dashboard env (optional) | dashboard env (optional) |
 | `TICKETMASTER_API_KEY` | Secret: Ticketmaster Discovery API key; absent → lane stays off/keyless-safe | secret (optional) | dashboard env, marked sensitive (optional) |
 
 Conditional sink names — **module landed dark, not yet wired, do not

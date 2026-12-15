@@ -52,3 +52,13 @@
 # Ticketmaster Discovery API (lib/zz-source-adapters.js): absent ->
 # lane stays keyless-safe/off. Secret, dashboard only.
 # TICKETMASTER_API_KEY=<redacted>
+
+# SoundCloud usage meter + daily report (lib/usage-meter.js):
+# ENCORE_SC_DAILY_CAP overrides the self-imposed daily SoundCloud
+# stream cap (default 1400, under the API's 1500/day); breaker
+# flips resolutions to iTunes previews + Bandcamp at the cap.
+# USAGE_REPORT_TO is the daily usage-report recipient (owner
+# inbox; dashboard only, never commit a value). Sending also
+# needs RESEND_API_KEY + UPDATES_FROM; absent any -> dry-run log.
+# ENCORE_SC_DAILY_CAP=1400
+# USAGE_REPORT_TO=
