@@ -138,6 +138,16 @@ export const api: {
     buildId: string | null;
   }>;
   enrichPrices(args: { items: any[] }): Promise<{ prices: { id: string; price: number; url: string }[] }>;
+  verifyEvent(args: {
+    url: string; source: string; artist?: string; date?: string | null;
+    city?: string | null; state?: string | null; venue?: string | null;
+  }): Promise<{
+    status: "available" | "sold_out" | "unknown";
+    price: number | null; priceSource: string | null; priceUrl: string | null;
+    resaleAvailable: boolean; cancelled: boolean; postponed: boolean;
+    source: string; checkedAt: string | null;
+    cache: "hit" | "miss" | "off";
+  }>;
   getVlogs(args: Record<string, unknown>): Promise<{ videos: any[]; searchUrl: string }>;
   getArtistImages(args: { artists: string[] }): Promise<{ images: { artist: string; image: string | null }[] }>;
   getLineup(args: Record<string, unknown>): Promise<{

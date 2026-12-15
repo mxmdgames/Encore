@@ -623,6 +623,33 @@ function withPrice(
     : e;
 }
 
+// Live verification patch (detail-open check, 30m server cache):
+// verified truth overrides cached listing fields for this session,
+// in detail and back on the card. Unknown never patches.
+type VerifiedPatch = {
+  soldOut: boolean | null;
+  soldOutSource: string | null;
+  price: number | null;
+  priceSource: string | null;
+  priceUrl: string | null;
+};
+function withVerified(
+  e: ConcertEvent,
+  verifiedMap: Record<string, VerifiedPatch>,
+): ConcertEvent {
+  const v = verifiedMap[e.id];
+  if (!v) return e;
+  return {
+    ...e,
+    ...(v.soldOut !== null
+      ? { soldOut: v.soldOut, soldOutSource: v.soldOutSource }
+      : {}),
+    ...(v.price !== null
+      ? { price: v.price, priceSource: v.priceSource, priceUrl: v.priceUrl, priceFrom: true }
+      : {}),
+  };
+}
+
 type AnnouncePoliteness = "polite" | "assertive";
 
 // Single write path for the app-root announcer pair (see the pair at the
@@ -874,6 +901,7 @@ export function App() {
   const playGenRef = useRef(0);
   const cardFetchGenRef = useRef(0);
   const [priceMap, setPriceMap] = useState<Record<string, { price: number; url: string }>>({});
+  const [verifiedMap, setVerifiedMap] = useState<Record<string, VerifiedPatch>>({});
   const [pricesLoading, setPricesLoading] = useState(false);
   const priceAttemptedRef = useRef<Set<string>>(new Set());
   const [imageMap, setImageMap] = useState<Record<string, string>>({});
@@ -1080,7 +1108,7 @@ export function App() {
   // actually see, in the order they see them, never rawEvents order
   // (zz-prefetch-expiry-1730.md §2 order mismatch).
   const baseEvents = useMemo(() => {
-    let list = rawEvents.map((e) => withPrice(e, priceMap));
+    let list = rawEvents.map((e) => withVerified(withPrice(e, priceMap), verifiedMap));
     if (queryApplied) {
       // Shared artist-search matcher (lib/artist-search.js): query-side
       // stylization aliases (churches -> CHVRCHES), search-only. Venue
@@ -1105,7 +1133,7 @@ export function App() {
       });
     }
     return list;
-  }, [rawEvents, priceMap, festivalsOnly, maxPrice, sort, effectiveQuery, queryApplied, includeNoPrice]);
+  }, [rawEvents, priceMap, verifiedMap, festivalsOnly, maxPrice, sort, effectiveQuery, queryApplied, includeNoPrice]);
 
   // Genre options/counts derive from the pool after every other
   // filter, before the genre cut, so counts say what selecting a
@@ -2691,10 +2719,17 @@ export function App() {
         <div className="spotify-scroll min-h-full rounded-lg bg-[linear-gradient(180deg,#1a2e22_0,#121212_320px)]">
           {openEvent ? (
             <EventDetail
-              event={withPrice(openEvent, priceMap)}
+              event={withVerified(withPrice(openEvent, priceMap), verifiedMap)}
               imageMap={imageMap}
               saved={isSavedEvent(openEvent)}
               onBack={() => setOpenEvent(null)}
+              onVerified={(id, patch) =>
+                setVerifiedMap((prev) =>
+                  JSON.stringify(prev[id]) === JSON.stringify(patch)
+                    ? prev
+                    : { ...prev, [id]: patch },
+                )
+              }
               onToggleSaved={() => toggleSaved.mutate(withPrice(openEvent, priceMap))}
               onPlayTracks={playTracks}
               nowPlaying={nowPlaying}
@@ -4857,12 +4892,14 @@ function EventDetail({
   providers,
   onProvidersSeen,
   anchorLabel,
+  onVerified,
 }: {
   event: ConcertEvent;
   anchorLabel?: string;
   imageMap: Record<string, string>;
   saved: boolean;
   onBack: () => void;
+  onVerified?: (id: string, patch: VerifiedPatch) => void;
   onToggleSaved: () => void;
   onPlayTracks: (event: ConcertEvent, tracks: Track[], index: number, label: string) => void;
   nowPlaying: NowPlaying | null;
@@ -4901,6 +4938,40 @@ function EventDetail({
   // (zz-api-lineup-spec-1715 §10.1); Eventbrite/StubHub stay
   // unsupported server-side, so never ask for them.
   const canFetchBill = ["Songkick", "JamBase", "Ticketmaster", "Dice"].includes(event.source);
+
+  // Live sold-out/price verification (Kim 2026-12-15): listings are
+  // cached, so opening detail re-checks the source page live
+  // (server caches the result 30m per event). Runs alongside —
+  // never blocks tickets/playback; result updates in place and
+  // reflects back to the card via onVerified.
+  const verifySource = event.ticketSource ?? event.source;
+  const verifyQuery = useQuery({
+    queryKey: ["verify", event.id, event.url, verifySource],
+    queryFn: () =>
+      api.verifyEvent({
+        url: event.url,
+        source: verifySource,
+        artist: event.artist,
+        date: event.date,
+        city: event.city,
+        state: event.state,
+        venue: event.venue,
+      }),
+    staleTime: 30 * 60_000,
+    retry: 0,
+  });
+  const verify = verifyQuery.data ?? null;
+  useEffect(() => {
+    if (!verify || verify.status === "unknown") return;
+    onVerified?.(event.id, {
+      soldOut: verify.status === "sold_out",
+      soldOutSource: verify.status === "sold_out" ? verifySource : null,
+      price: verify.price,
+      priceSource: verify.priceSource,
+      priceUrl: verify.priceUrl,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [verify?.status, verify?.price, verify?.checkedAt, event.id]);
   const billQuery = useQuery({
     queryKey: ["lineup", event.url],
     queryFn: () =>
@@ -5194,6 +5265,36 @@ function EventDetail({
                   : ticketSource === "StubHub" && event.source === "StubHub"
                     ? "Resale listing on StubHub · price not listed until you open the ticket page"
                     : `Listed on ${event.source}${ticketVia} · price not listed until you open the ticket page`}
+            </p>
+            <p role="status" className="mt-1 text-sm font-bold">
+              {verifyQuery.isPending ? (
+                <span className="text-[#b3b3b3]">Checking availability…</span>
+              ) : verify?.cancelled ? (
+                <span className="text-[#f15e6c]">Cancelled — verified just now on {verifySource}</span>
+              ) : verify?.status === "sold_out" ? (
+                <span className="text-[#f15e6c]">
+                  Sold out on {verifySource} · checked{" "}
+                  {verify.cache === "hit" ? "within the last 30 min" : "just now"}
+                  {verify.resaleAvailable && verify.price !== null
+                    ? ` · resale from ${fmtPrice(verify.price)} on Vivid Seats`
+                    : ""}
+                </span>
+              ) : verify?.status === "available" ? (
+                <span className="text-[#1db954]">
+                  ✓ Available on {verifySource} · checked{" "}
+                  {verify.cache === "hit" ? "within the last 30 min" : "just now"}
+                  {verify.price !== null && verify.priceSource === verifySource
+                    ? ` · from ${fmtPrice(verify.price)} before fees`
+                    : ""}
+                </span>
+              ) : (
+                <span className="text-[#b3b3b3]">
+                  Couldn't verify availability on {verifySource} — check the ticket page
+                  {verify?.resaleAvailable && verify.price !== null
+                    ? ` · resale from ${fmtPrice(verify.price)} on Vivid Seats`
+                    : ""}
+                </span>
+              )}
             </p>
             {multiArtist && (
               <p className="mt-1 line-clamp-1 text-sm text-[#b3b3b3] sm:line-clamp-none">

@@ -1205,6 +1205,41 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
       return { prices: prices.filter(Boolean) };
     },
 
+    // Live sold-out/price verification for one event detail
+    // (Kim 2026-12-15): server re-fetches the source page bypassing
+    // city cache, caches the result 30m per event. Closed status
+    // set validated here; anything unrecognized is "unknown"
+    // (couldn't verify), never available/sold-out by default.
+    verifyEvent: async ({ url, source, artist, date, city, state, venue }) => {
+      const unknown = {
+        status: "unknown", price: null, priceSource: null, priceUrl: null,
+        resaleAvailable: false, cancelled: false, postponed: false,
+        source, checkedAt: null, cache: "miss",
+      };
+      try {
+        const r = await get(`/prices${qs({
+          verify: "1", url, source, artist, date, city, state, venue,
+        })}`);
+        return {
+          status: ["available", "sold_out", "unknown"].includes(r?.status)
+            ? r.status : "unknown",
+          price: typeof r?.price === "number" && r.price > 0 ? r.price : null,
+          priceSource: typeof r?.priceSource === "string" ? r.priceSource : null,
+          priceUrl: typeof r?.priceUrl === "string" ? r.priceUrl : null,
+          resaleAvailable: r?.resaleAvailable === true,
+          cancelled: r?.cancelled === true,
+          postponed: r?.postponed === true,
+          source,
+          checkedAt:
+            typeof r?.checkedAt === "string" &&
+            Number.isFinite(Date.parse(r.checkedAt)) ? r.checkedAt : null,
+          cache: ["hit", "miss", "off"].includes(r?.cache) ? r.cache : "miss",
+        };
+      } catch {
+        return unknown;
+      }
+    },
+
     // Saved Shows: localStorage only (see encore-saved-local.js).
     listSaved: async () => listSaved(),
     toggleSaved: async ({ event }) => toggleSaved({ event }),
