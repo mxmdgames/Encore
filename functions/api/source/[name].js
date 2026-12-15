@@ -189,6 +189,7 @@ export async function onRequestGet({ request, params, env, now }) {
   if (gate.action === "serve")
     return respond(gate.record.body, {
       stale: gate.stale, retryAfterSec: gate.retryAfterSec,
+      cacheState: "isolate",
     });
   if (gate.action === "refuse-force")
     return forceSuppressed(gate.retryAfterSec);
