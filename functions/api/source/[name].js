@@ -270,7 +270,7 @@ export async function onRequestGet({ request, params, env, now }) {
       }
     }
 
-    const body = await getSourceEvents(name, query, { now: nowMs });
+    const body = await getSourceEvents(name, query, { now: nowMs, env });
     const record = recordAttempt(key, body, nowMs);
     const retryAfterSec = record.nextRetryAt > nowMs
       ? Math.max(1, Math.ceil((record.nextRetryAt - nowMs) / 1000))
