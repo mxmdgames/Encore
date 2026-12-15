@@ -1469,7 +1469,14 @@ export function App() {
           })
           .catch(() => setLocationError("Location lookup failed — search a city instead."));
       },
-      () => setLocationError("Location access was denied — search a city instead."),
+      (err) =>
+        setLocationError(
+          err.code === err.PERMISSION_DENIED
+            ? "Location was denied by this browser — open Encore in Safari and allow location, or search a city instead."
+            : err.code === err.TIMEOUT
+              ? "Location timed out — try again, or search a city instead."
+              : "Location is unavailable in this browser — search a city instead.",
+        ),
       { timeout: 10000 },
     );
   }

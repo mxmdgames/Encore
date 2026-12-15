@@ -248,7 +248,9 @@ const uniqArtists = (artists, cap) => {
 // the lowercase form functions/api/source/[name].js accepts.
 export const EVENT_SOURCES = [
   ["songkick", "Songkick"],
-  ["ticketmaster", "Ticketmaster"],
+  // Ticketmaster removed 2026-12-15: www.ticketmaster.com 403-blocks
+  // Vercel's datacenter IPs (works from residential IPs). Re-add if a
+  // Discovery API key is provisioned (app.ticketmaster.com, free tier).
   ["eventbrite", "Eventbrite"],
   ["stubhub", "StubHub"],
   ["jambase", "JamBase"],
