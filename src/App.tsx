@@ -95,7 +95,7 @@ import {
   mixCopy,
   selectMixPool,
 } from "./encore-tonight.js";
-import { orderFullFirst } from "./encore-track-order.js";
+import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 import {
   claimDisplayedArtists,
   samplerPrefetchAllowed,
@@ -430,7 +430,11 @@ const isUnknownResult = (r: LineupResult) =>
 
 function buildLineupMix(results: LineupResult[]): Track[] {
   const quota = results.length <= 12 ? 3 : 2;
-  const mix: Track[] = [];
+  // Rounds are sprinkled separately (preview-only artists interleaved
+  // among full tracks, never a 30s cluster or tail) then concatenated,
+  // so every artist debuts in round one before anyone repeats.
+  const rounds: Track[][] = [];
+  let mix: Track[] = [];
   const pools = results.map((r, i) =>
     orderFullFirst(
       playableTracks(
@@ -464,12 +468,14 @@ function buildLineupMix(results: LineupResult[]): Track[] {
     return true;
   };
   for (let round = 0; round < quota; round++) {
+    mix = [];
+    rounds.push(mix);
     const order =
       round % 2 === 0
         ? results.map((_, i) => i)
         : results.map((_, i) => results.length - 1 - i);
     for (const i of order) {
-      const taken = mix.filter((t) => t.billingIndex === i).length;
+      const taken = rounds.flat().filter((t) => t.billingIndex === i).length;
       if (taken > round) continue;
       takeFrom(i);
     }
@@ -477,14 +483,16 @@ function buildLineupMix(results: LineupResult[]): Track[] {
   // Backfill: preview-less / collab-deduped artists leave slots —
   // fill toward the full quota from artists with more previews.
   const target = quota * results.length;
+  mix = [];
+  rounds.push(mix);
   let progressed = true;
-  while (mix.length < target && progressed) {
+  while (rounds.flat().length < target && progressed) {
     progressed = false;
-    for (let i = 0; i < results.length && mix.length < target; i++) {
+    for (let i = 0; i < results.length && rounds.flat().length < target; i++) {
       if (takeFrom(i)) progressed = true;
     }
   }
-  return mix;
+  return rounds.flatMap((r) => sprinkleMix(r));
 }
 
 // Lineup order is day-grouped, so first-18 truncation biases to day 1.
@@ -2029,12 +2037,26 @@ export function App() {
         if (fresh.length === 0) continue;
         if (!started) {
           started = true;
-          const firstTrack = fresh[0];
-          if (firstTrack?.event) playTracks(firstTrack.event, fresh, 0, label);
+          // Sprinkle: full tracks lead, preview-only artists are
+          // interleaved — never left off, never a 30s cluster.
+          const queue = sprinkleMix(fresh);
+          const firstTrack = queue[0];
+          if (firstTrack?.event) playTracks(firstTrack.event, queue, 0, label);
         } else {
+          // Re-sprinkle only the unplayed tail as batches land, so
+          // the whole first round stays interleaved, not per-batch.
           setNowPlaying((prev) =>
             prev && prev.label === label
-              ? { ...prev, tracks: [...prev.tracks, ...fresh] }
+              ? {
+                  ...prev,
+                  tracks: [
+                    ...prev.tracks.slice(0, prev.index + 1),
+                    ...sprinkleMix([
+                      ...prev.tracks.slice(prev.index + 1),
+                      ...fresh,
+                    ]),
+                  ],
+                }
               : prev,
           );
         }
@@ -2043,7 +2065,7 @@ export function App() {
       if (started && secondTracks.length > 0) {
         setNowPlaying((prev) =>
           prev && prev.label === label
-            ? { ...prev, tracks: [...prev.tracks, ...secondTracks] }
+            ? { ...prev, tracks: [...prev.tracks, ...sprinkleMix(secondTracks)] }
             : prev,
         );
       }

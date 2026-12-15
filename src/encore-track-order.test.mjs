@@ -2,7 +2,7 @@
 // preview twins of full tracks dropped, stable within kind.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { orderFullFirst } from "./encore-track-order.js";
+import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 
 const t = (kind, title, artist = "A") => ({ kind, title, artist });
 
@@ -22,4 +22,52 @@ test("no full tracks = unchanged; same title different artist kept", () => {
   const out = orderFullFirst([t("preview", "Home", "B"), t("full", "Home", "A")]);
   assert.equal(out.length, 2);
   assert.deepEqual(orderFullFirst([]), []);
+});
+
+const kinds = (out) => out.map((x) => (x.kind === "full" ? "F" : "P")).join("");
+const pool = (f, p) => [
+  ...Array.from({ length: f }, (_, i) => t("full", `F${i}`, `Full${i}`)),
+  ...Array.from({ length: p }, (_, i) => t("preview", `P${i}`, `Prev${i}`)),
+];
+const maxPreviewRun = (out) =>
+  Math.max(0, ...kinds(out).split("F").map((s) => s.length));
+
+test("sprinkle: mixed ratios interleave, full leads, nobody dropped", () => {
+  assert.equal(kinds(sprinkleMix(pool(2, 6))), "FPPPFPPP");
+  assert.equal(kinds(sprinkleMix(pool(6, 2))), "FPFFFPFF");
+  assert.equal(kinds(sprinkleMix(pool(3, 3))), "FPFPFP");
+  assert.equal(kinds(sprinkleMix(pool(5, 1))), "FPFFFF");
+  for (const [f, p] of [[2, 6], [6, 2], [1, 9], [9, 1], [4, 7], [7, 4]]) {
+    const input = pool(f, p);
+    const out = sprinkleMix(input);
+    assert.equal(out.length, f + p);
+    assert.deepEqual(new Set(out), new Set(input)); // permutation
+    assert.equal(out[0].kind, "full");
+    // Longest preview run is the minimum possible with a full lead.
+    assert.equal(maxPreviewRun(out), Math.ceil(p / f));
+  }
+});
+
+test("sprinkle: all-full and all-preview unchanged; within-kind order kept", () => {
+  assert.deepEqual(sprinkleMix(pool(4, 0)), pool(4, 0));
+  assert.deepEqual(sprinkleMix(pool(0, 4)), pool(0, 4));
+  const out = sprinkleMix(pool(3, 3));
+  assert.deepEqual(out.filter((x) => x.kind === "full").map((x) => x.title), ["F0", "F1", "F2"]);
+  assert.deepEqual(out.filter((x) => x.kind !== "full").map((x) => x.title), ["P0", "P1", "P2"]);
+});
+
+test("sprinkle: preview-only artists survive cap pressure in a round", () => {
+  // A round already trimmed to one track per artist (cap pressure):
+  // sprinkling must keep every artist, preview-only included.
+  const round = [
+    t("preview", "A", "PrevA"), t("preview", "B", "PrevB"),
+    t("full", "C", "FullC"), t("preview", "D", "PrevD"),
+    t("preview", "E", "PrevE"), t("full", "F", "FullF"),
+  ];
+  const out = sprinkleMix(round);
+  assert.deepEqual(
+    new Set(out.map((x) => x.artist)),
+    new Set(round.map((x) => x.artist)),
+  );
+  assert.equal(kinds(out), "FPPFPP");
 });
