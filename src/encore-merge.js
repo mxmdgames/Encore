@@ -391,7 +391,13 @@ export function dedupeEvents(events) {
     if (dup) Object.assign(dup, mergeEvents(dup, e));
     else merged.push({ ...e });
   }
-  return merged.sort((a, b) =>
-    a.date === b.date ? (a.time ?? "").localeCompare(b.time ?? "") : a.date.localeCompare(b.date),
+  // Effective-date sort (artifact parity): an ongoing multi-day
+  // event sorts as today, not its past start date.
+  const today = new Date().toLocaleDateString("en-CA");
+  const eff = (e) => e.endDate && e.date < today && today <= e.endDate ? today : e.date;
+  return merged.sort((a, b) => {
+    const da = eff(a), db = eff(b);
+    return da === db ? (a.time ?? "").localeCompare(b.time ?? "") : da.localeCompare(db);
+  },
   );
 }
