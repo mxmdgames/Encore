@@ -83,6 +83,12 @@ import {
 } from "./encore-reserve-disclosure.js";
 import { emptyStateCopy, headerCount, viaSourcesFromEvents } from "./header-count.js";
 import {
+  eventMatchesGenres,
+  genreOptions,
+  genreResolutionQueue,
+  unknownGenreCount,
+} from "./encore-genre.js";
+import {
   claimDisplayedArtists,
   samplerPrefetchAllowed,
   SAMPLER_PREFETCH_LIMIT,
@@ -608,6 +614,12 @@ export function App() {
   const [sort, setSort] = useState<"date" | "price">("date");
   const [festivalsOnly, setFestivalsOnly] = useState(false);
   const [includeNoPrice, setIncludeNoPrice] = useState(false);
+  // Genre filter: multi-select canonical genres derived dynamically
+  // from resolved artist meta (encore-genre.js); unknown-genre shows
+  // hide while active unless includeUnknownGenre (price honesty twin).
+  const [selectedGenres, setSelectedGenres] = useState<string[]>([]);
+  const [includeUnknownGenre, setIncludeUnknownGenre] = useState(false);
+  const [genreChecking, setGenreChecking] = useState(false);
   const [refreshGen, setRefreshGen] = useState(0);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sourceDetailsOpen, setSourceDetailsOpen] = useState(false);
@@ -782,7 +794,7 @@ export function App() {
   const [visibleCount, setVisibleCount] = useState(36);
   useEffect(() => {
     setVisibleCount(36);
-  }, [place.label, datePreset, maxPrice, effectiveQuery, festivalsOnly]);
+  }, [place.label, datePreset, maxPrice, effectiveQuery, festivalsOnly, selectedGenres]);
 
   useEffect(() => {
     const t = setTimeout(() => setArtistQuery(artistInput.trim()), 300);
@@ -872,7 +884,7 @@ export function App() {
   // effects so photos/meta/sampler-prefetch claim artists the user can
   // actually see, in the order they see them, never rawEvents order
   // (zz-prefetch-expiry-1730.md §2 order mismatch).
-  const events = useMemo(() => {
+  const baseEvents = useMemo(() => {
     let list = rawEvents.map((e) => withPrice(e, priceMap));
     if (queryApplied) {
       // Shared artist-search matcher (lib/artist-search.js): query-side
@@ -899,6 +911,30 @@ export function App() {
     }
     return list;
   }, [rawEvents, priceMap, festivalsOnly, maxPrice, sort, effectiveQuery, queryApplied, includeNoPrice]);
+
+  // Genre options/counts derive from the pool after every other
+  // filter, before the genre cut, so counts say what selecting a
+  // genre would show. A selected genre whose count falls to zero
+  // under other filters stays listed so it can be deselected.
+  const genreChoices = useMemo(() => {
+    const options = genreOptions(baseEvents, genreMap);
+    for (const genre of selectedGenres) {
+      if (!options.some((o) => o.genre === genre)) options.push({ genre, count: 0 });
+    }
+    return options;
+  }, [baseEvents, genreMap, selectedGenres]);
+  const unknownGenreShows = useMemo(
+    () => unknownGenreCount(baseEvents, genreMap),
+    [baseEvents, genreMap],
+  );
+  const events = useMemo(
+    () =>
+      selectedGenres.length === 0
+        ? baseEvents
+        : baseEvents.filter((e) =>
+            eventMatchesGenres(e, genreMap, selectedGenres, includeUnknownGenre)),
+    [baseEvents, genreMap, selectedGenres, includeUnknownGenre],
+  );
 
   useEffect(() => {
     if (rawEvents.length === 0) return;
@@ -1039,8 +1075,60 @@ export function App() {
     };
   }, [events, visibleCount, providersSeen]);
 
+  // Genre filter coverage: opening Filters (or an active genre
+  // selection) resolves meta for EVERY loaded event's billed artists
+  // — headliners first, then lineup — in sequential batches at the
+  // shim's own cap, so filtering and counts cover the whole pool,
+  // not just the displayed window. Claimed through the same
+  // attempted-set as card meta; a cancelled batch unclaims its
+  // unresolved artists so a city change can't strand them.
+  useEffect(() => {
+    if (!filtersOpen && selectedGenres.length === 0) return;
+    if (providersSeen && !anyProviderOn(providersSeen)) return;
+    const queue = genreResolutionQueue(rawEvents, metaAttemptedRef.current);
+    if (queue.length === 0) return;
+    let cancelled = false;
+    let inFlight: string[] = [];
+    setGenreChecking(true);
+    (async () => {
+      for (let i = 0; i < queue.length; i += 36) {
+        if (cancelled) break;
+        const batch = queue.slice(i, i + 36).filter((a) => !metaAttemptedRef.current.has(a));
+        if (batch.length === 0) continue;
+        for (const a of batch) metaAttemptedRef.current.add(a);
+        inFlight = batch;
+        try {
+          const res = await api.getArtistMeta({ artists: batch });
+          if (cancelled) break;
+          if (res.meta.length > 0) {
+            setGenreMap((prev) => {
+              const next = { ...prev };
+              for (const m of res.meta) if (m.genre) next[m.artist] = m.genre;
+              return next;
+            });
+            setMetaArtMap((prev) => {
+              const next = { ...prev };
+              for (const m of res.meta) if (m.artwork) next[m.artist] = m.artwork;
+              return next;
+            });
+          }
+        } catch {
+          // meta is enrichment; unresolved stays unknown-genre
+        }
+        inFlight = [];
+      }
+      if (!cancelled) setGenreChecking(false);
+    })();
+    return () => {
+      cancelled = true;
+      for (const a of inFlight) metaAttemptedRef.current.delete(a);
+      setGenreChecking(false);
+    };
+  }, [rawEvents, filtersOpen, selectedGenres, providersSeen]);
+
   const filtersActive =
-    datePreset !== "all" || maxPrice !== null || queryApplied || festivalsOnly;
+    datePreset !== "all" || maxPrice !== null || queryApplied || festivalsOnly ||
+    selectedGenres.length > 0;
 
   // Partial-coverage disclosure keys on these normalized name lists,
   // never the aggregate degraded boolean: degraded can be true with
@@ -1106,7 +1194,8 @@ export function App() {
   // §6.2 state 3 vs 4: server matches exist (rawEvents, already
   // query-filtered pre-cap) but client price/festival narrowing emptied
   // the grid — the filters are blamed, never the artist query.
-  const clientNarrowingActive = festivalsOnly || maxPrice !== null;
+  const clientNarrowingActive =
+    festivalsOnly || maxPrice !== null || selectedGenres.length > 0;
   const filtersEmptiedMatches =
     queryApplied && rawEvents.length > 0 && clientNarrowingActive;
   // Search bounds slice 2 (§6.2 qualifiers a/c/d + §6.3): copy lives
@@ -1369,7 +1458,7 @@ export function App() {
   const reserveAnnounceSeqRef = useRef(0);
   const reserveIdentity =
     `${place.label}|${datePreset}|${range.start ?? ""}|${range.end ?? ""}|${effectiveQuery}`;
-  const reserveScope = `${festivalsOnly}|${maxPrice ?? ""}|${includeNoPrice}`;
+  const reserveScope = `${festivalsOnly}|${maxPrice ?? ""}|${includeNoPrice}|${selectedGenres.join(",")}|${includeUnknownGenre}`;
   useEffect(() => {
     if (view !== "home") return;
     if (!eventsQuery.data || eventsQuery.isPlaceholderData ||
@@ -1411,6 +1500,8 @@ export function App() {
     setArtistInput("");
     setArtistQuery("");
     setFestivalsOnly(false);
+    setSelectedGenres([]);
+    setIncludeUnknownGenre(false);
   }
 
   function refresh() {
@@ -2081,9 +2172,10 @@ export function App() {
                   <SlidersHorizontal size={14} className="mr-1 inline" /> Filters
                   {(datePreset !== "all" ? 1 : 0) +
                     (maxPrice !== null ? 1 : 0) +
+                    (selectedGenres.length > 0 ? 1 : 0) +
                     (sort !== "date" ? 1 : 0) >
                   0
-                    ? ` · ${(datePreset !== "all" ? 1 : 0) + (maxPrice !== null ? 1 : 0) + (sort !== "date" ? 1 : 0)}`
+                    ? ` · ${(datePreset !== "all" ? 1 : 0) + (maxPrice !== null ? 1 : 0) + (selectedGenres.length > 0 ? 1 : 0) + (sort !== "date" ? 1 : 0)}`
                     : ""}
                 </Chip>
                 {(
@@ -2119,6 +2211,16 @@ export function App() {
                   </Chip>
                 ))}
               </div>
+
+              {selectedGenres.length > 0 && (
+                <p className="mt-1.5 text-xs text-[#b3b3b3]" aria-live="polite">
+                  Genre: {selectedGenres.join(", ")}
+                  {genreChecking ? " · still checking genres…" : ""}
+                  {!includeUnknownGenre && unknownGenreShows > 0
+                    ? ` · ${unknownGenreShows} show${unknownGenreShows === 1 ? "" : "s"} without genre data hidden`
+                    : ""}
+                </p>
+              )}
 
               {(!isMobile || searchOpen) && (
               <label className="mt-2 flex items-center gap-3 rounded-full bg-[#242424] py-2.5 pr-2 pl-4 ring-1 ring-transparent transition focus-within:bg-[#2a2a2a] focus-within:ring-white/40">
@@ -2234,6 +2336,60 @@ export function App() {
                         </label>
                       </div>
                     )}
+                    <div className="mt-4">
+                      <span className="flex items-center gap-1.5 text-sm font-bold">
+                        <Disc3 size={15} className="text-[#b3b3b3]" /> Genre
+                      </span>
+                      {genreChoices.length > 0 ? (
+                        <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Filter by genre">
+                          {genreChoices.map(({ genre, count }) => (
+                            <Chip
+                              key={genre}
+                              active={selectedGenres.includes(genre)}
+                              onClick={() =>
+                                setSelectedGenres((prev) =>
+                                  prev.includes(genre)
+                                    ? prev.filter((g) => g !== genre)
+                                    : [...prev, genre])}
+                            >
+                              {genre} · {count}
+                            </Chip>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-sm text-[#b3b3b3]">
+                          {genreChecking
+                            ? "Checking genres for these shows…"
+                            : "No genre data for these shows yet."}
+                        </p>
+                      )}
+                      {genreChoices.length > 0 && genreChecking && (
+                        <p className="mt-2 text-sm text-[#b3b3b3]" aria-live="polite">
+                          Still checking genres — counts grow as artists resolve.
+                        </p>
+                      )}
+                      {selectedGenres.length > 0 && (
+                        <div className="mt-2 text-sm leading-relaxed text-[#b3b3b3]">
+                          <p>
+                            Matching any billed artist.
+                            {includeUnknownGenre
+                              ? " Shows without genre data are included."
+                              : unknownGenreShows > 0
+                                ? ` ${unknownGenreShows} show${unknownGenreShows === 1 ? "" : "s"} without genre data ${unknownGenreShows === 1 ? "is" : "are"} hidden.`
+                                : ""}
+                          </p>
+                          <label className="tap flex w-full cursor-pointer items-center gap-2 py-1 font-medium text-white">
+                            <input
+                              type="checkbox"
+                              checked={includeUnknownGenre}
+                              onChange={(e) => setIncludeUnknownGenre(e.target.checked)}
+                              className="h-5 w-5 shrink-0 accent-[#1db954]"
+                            />
+                            Include shows with no genre data
+                          </label>
+                        </div>
+                      )}
+                    </div>
                     <div className="mt-4 flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold">Sort</span>
                       <Chip active={sort === "date"} onClick={() => setSort("date")}>
@@ -2493,6 +2649,9 @@ export function App() {
                               ? "Your price filter may be hiding a match — some listings have no price yet."
                               : "",
                             festivalsOnly ? "Festivals-only is on." : "",
+                            selectedGenres.length > 0
+                              ? `No ${selectedGenres.join(" / ")} shows match${!includeUnknownGenre && unknownGenreShows > 0 ? ` — ${unknownGenreShows} show${unknownGenreShows === 1 ? "" : "s"} without genre data ${unknownGenreShows === 1 ? "is" : "are"} hidden` : ""}.`
+                              : "",
                           ]
                             .filter(Boolean)
                             .join(" ")
