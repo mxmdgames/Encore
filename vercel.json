@@ -15,15 +15,7 @@
   },
   "rewrites": [
     {
-      "source": "/api/(.*)",
-      "destination": "/api/not-found"
-    },
-    {
-      "source": "/api",
-      "destination": "/api/not-found"
-    },
-    {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ],
