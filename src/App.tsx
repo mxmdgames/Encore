@@ -130,6 +130,7 @@ interface Track {
   altAudioUrl: string | null;
   altSource: string | null;
   embedUrl: string | null;
+  streamType: "mp3" | "hls" | null;
   pageUrl: string;
   event?: ConcertEvent;
 }
@@ -150,6 +151,7 @@ function toTrack(a: AudioItem, artist: string, billingIndex: number): Track {
     altAudioUrl: a.altAudioUrl,
     altSource: a.altSource,
     embedUrl: a.embedUrl,
+    streamType: a.streamType ?? null,
     pageUrl: a.pageUrl,
   };
 }
@@ -177,7 +179,10 @@ function validHttpsUrl(u: string | null): string | null {
 // never mount in the dock iframe. Source/kind must agree with the host
 // so dock height and labels (keyed on source) cannot lie.
 function validEmbedUrl(t: Track): string | null {
-  if (t.kind !== "full") return null;
+  // Full tracks, plus snipped-preview SoundCloud (kind "preview"):
+  // the embed is its fallback when native HLS can't play here.
+  if (t.kind !== "full" && !isProviderSource(t.source, "soundcloud"))
+    return null;
   const href = validHttpsUrl(t.embedUrl);
   if (!href) return null;
   const url = new URL(href);
@@ -194,11 +199,52 @@ function validEmbedUrl(t: Track): string | null {
   return null;
 }
 
-// Returns a playable track or null (dead). Precedence: valid embed
-// (full track) > valid primary audio > alt-only promoted to primary.
-// An invalid embed does not kill the track if native audio is valid,
-// and vice versa. The losing mode's URLs are cleared so no downstream
-// code can pick the wrong one.
+// Native stream redirect minted by our own sampler route for
+// SoundCloud/Bandcamp full tracks (fresh signed URL per play).
+// Exact same-origin path shape only — never an arbitrary relative
+// or cross-origin URL.
+function validStreamRedirect(u: string | null): string | null {
+  if (!u) return null;
+  const m = u.match(/^\/api\/sampler\?stream=1&url=([^&]+)$/);
+  if (!m) return null;
+  try {
+    const page = new URL(decodeURIComponent(m[1]));
+    const bc = /^[a-z0-9-]+\.bandcamp\.com$/i.test(page.hostname);
+    const sc = page.hostname === "soundcloud.com";
+    return page.protocol === "https:" && (bc || sc) ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+let hlsNativeCache: boolean | null = null;
+function hlsNative(): boolean {
+  if (hlsNativeCache === null) {
+    try {
+      hlsNativeCache =
+        document.createElement("audio").canPlayType(
+          "application/vnd.apple.mpegurl",
+        ) !== "";
+    } catch {
+      hlsNativeCache = false;
+    }
+  }
+  return hlsNativeCache;
+}
+
+// A track is in embed mode only when it has no native audio —
+// native <audio> is the one-tap path on iOS (embed iframes cannot
+// autoplay there); the embed survives as fallback for HLS-incapable
+// browsers and dead streams.
+export const embedMode = (t: Track | null | undefined): boolean =>
+  Boolean(t?.embedUrl && !t?.audioUrl);
+
+// Returns a playable track or null (dead). Precedence: native audio
+// (full-track stream redirect or preview) > valid embed > alt-only
+// promoted to primary. HLS native audio on a browser that cannot
+// play HLS (desktop Chrome) yields to the embed instead. The embed
+// URL is retained alongside native audio purely as the error
+// fallback; embedMode() decides which surface mounts.
 export function normalizePlayable(
   t: Track,
   providers?: ProviderFlags | null,
@@ -207,22 +253,27 @@ export function normalizePlayable(
   // provider is disabled never plays — primary, embed, or alt (an
   // enabled alt is promoted below when the primary is killed).
   const embedUrl = sourceAllowed(t.source, providers) ? validEmbedUrl(t) : null;
-  if (embedUrl)
-    return { ...t, embedUrl, audioUrl: null, altAudioUrl: null, altSource: null };
-  const audioUrl = sourceAllowed(t.source, providers) ? validHttpsUrl(t.audioUrl) : null;
-  const altAudioUrl = sourceAllowed(t.altSource, providers)
-    ? validHttpsUrl(t.altAudioUrl)
+  const audioUrl = sourceAllowed(t.source, providers)
+    ? (validHttpsUrl(t.audioUrl) ?? validStreamRedirect(t.audioUrl))
     : null;
-  if (audioUrl) {
-    const alt = altAudioUrl && altAudioUrl !== audioUrl ? altAudioUrl : null;
+  if (audioUrl && !(t.streamType === "hls" && embedUrl && !hlsNative())) {
+    const altRaw = sourceAllowed(t.altSource, providers)
+      ? validHttpsUrl(t.altAudioUrl)
+      : null;
+    const alt = altRaw && altRaw !== audioUrl ? altRaw : null;
     return {
       ...t,
-      embedUrl: null,
+      embedUrl,
       audioUrl,
       altAudioUrl: alt,
       altSource: alt ? t.altSource : null,
     };
   }
+  if (embedUrl)
+    return { ...t, embedUrl, audioUrl: null, altAudioUrl: null, altSource: null };
+  const altAudioUrl = sourceAllowed(t.altSource, providers)
+    ? validHttpsUrl(t.altAudioUrl)
+    : null;
   if (altAudioUrl)
     return {
       ...t,
@@ -1742,7 +1793,7 @@ export function App() {
   function startTrack(track: Track) {
     setDockArtBroken(false);
     setEmbedNeedsTapKey(null);
-    if (track.embedUrl) setEmbedConfirmedKey(null);
+    if (embedMode(track)) setEmbedConfirmedKey(null);
     const audio = audioRef.current;
     const gen = ++playGenRef.current;
     setProgress({ current: 0, duration: track.kind === "preview" ? 30 : 0 });
@@ -1803,7 +1854,7 @@ export function App() {
       tracks: playable,
       index: startIndex,
       label,
-      playing: Boolean(track.embedUrl),
+      playing: embedMode(track),
     });
   }
 
@@ -1825,7 +1876,7 @@ export function App() {
       ...np,
       event: track.event ?? np.event,
       index: next,
-      playing: Boolean(track.embedUrl),
+      playing: embedMode(track),
     });
   }
 
@@ -1837,6 +1888,24 @@ export function App() {
     const track = np?.tracks[np.index];
     const audio = audioRef.current;
     if (!np || !track || !audio || !track.audioUrl) return;
+    // Native full-track stream died (expired/blocked): fall back to
+    // the official embed for the same track before giving up — on
+    // desktop it autoplays; on iOS the honest tap-inside state shows.
+    if (track.embedUrl && !altTriedRef.current.has(`embed:${track.key}`)) {
+      altTriedRef.current.add(`embed:${track.key}`);
+      audio.pause();
+      audio.removeAttribute("src");
+      setEmbedConfirmedKey(null);
+      setPlayerNote(`Stream wouldn't start — switched to the ${track.source} player.`);
+      setNowPlaying({
+        ...np,
+        playing: true,
+        tracks: np.tracks.map((t, i) =>
+          i === np.index ? { ...t, audioUrl: null } : t,
+        ),
+      });
+      return;
+    }
     if (
       track.altAudioUrl &&
       sourceAllowed(track.altSource, providersSeenRef.current) &&
@@ -2136,7 +2205,7 @@ export function App() {
     if (!nowPlaying) return;
     const track = nowPlaying.tracks[nowPlaying.index];
     if (!track) return;
-    if (track.embedUrl) {
+    if (embedMode(track)) {
       if (isProviderSource(track.source, "soundcloud")) {
         // Persistent iframe: pause/play in place through the Widget
         // protocol, sent synchronously from this tap gesture.
@@ -2259,7 +2328,7 @@ export function App() {
   // playing but never confirmed (SC) / cannot confirm (BC) within
   // 3s surfaces the honest tap-inside-the-player state.
   useEffect(() => {
-    if (!nowPlaying?.playing || !currentTrack?.embedUrl) return;
+    if (!nowPlaying?.playing || !embedMode(currentTrack)) return;
     if (embedConfirmedKey === currentTrack.key) return;
     const key = currentTrack.key;
     const isSc = isProviderSource(currentTrack.source, "soundcloud");
@@ -2284,7 +2353,7 @@ export function App() {
   // armed only once playback is confirmed. Pausing (BC unmount /
   // SC pause event) clears the timer via the playing dependency.
   useEffect(() => {
-    if (!nowPlaying?.playing || !currentTrack?.embedUrl) return;
+    if (!nowPlaying?.playing || !embedMode(currentTrack)) return;
     const delay = embedAdvanceDelayMs(currentTrack);
     if (delay === null) return;
     if (
@@ -2348,10 +2417,10 @@ export function App() {
       if (!preloadRef.current) preloadRef.current = new Audio();
       const el = preloadRef.current;
       if (el.src !== next.audioUrl) {
-        el.preload = "auto";
+        el.preload = next.kind === "full" ? "metadata" : "auto";
         el.src = next.audioUrl;
       }
-    } else if (next.embedUrl) {
+    } else if (embedMode(next) && next.embedUrl) {
       const link = document.createElement("link");
       link.rel = "prefetch";
       link.href = next.embedUrl;
@@ -2377,7 +2446,7 @@ export function App() {
   // SoundCloud/Bandcamp embed iframe, stripped of its duplicate title,
   // Stop button, EQ, and attribution. Measured before: dock 274px +
   // stack 157.5px, 2x Stop, title x3, EQ in row+dock (+mini on sm+).
-  const dockOpen = Boolean(nowPlaying && currentTrack?.embedUrl);
+  const dockOpen = Boolean(nowPlaying && embedMode(currentTrack));
   // Synchronous measure before paint on mount and on every state change
   // that can resize the stack/dock, so there is no one-frame clip while
   // waiting for the observer (e.g. preview<->embed, hint/note rows).
@@ -3618,7 +3687,7 @@ export function App() {
         preload="none"
         onPlaying={() => {
           setNowPlaying((np) =>
-            np && !np.tracks[np.index]?.embedUrl ? { ...np, playing: true } : np,
+            np && !embedMode(np.tracks[np.index]) ? { ...np, playing: true } : np,
           );
           // A stale "Buffering…" beside a Playing state word contradicts
           // itself (and costs a stack row); real playback clears it.
@@ -3631,12 +3700,15 @@ export function App() {
           const a = e.currentTarget;
           setProgress({
             current: a.currentTime,
-            duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 30,
+            duration:
+              Number.isFinite(a.duration) && a.duration > 0
+                ? a.duration
+                : (currentTrack?.durationSec ?? 30),
           });
         }}
         onPause={() =>
           setNowPlaying((np) =>
-            np && !np.tracks[np.index]?.embedUrl && np.playing
+            np && !embedMode(np.tracks[np.index]) && np.playing
               ? { ...np, playing: false }
               : np,
           )
@@ -3725,7 +3797,7 @@ export function App() {
         {nowPlaying && currentTrack && playerNote && (
           <p className="px-3 pt-1.5 text-xs text-[#b3b3b3] sm:px-4">{playerNote}</p>
         )}
-        {nowPlaying && currentTrack && !currentTrack.embedUrl && (
+        {nowPlaying && currentTrack && !embedMode(currentTrack) && (
           <div className="flex min-h-[25px] items-center gap-2 px-3 sm:px-4">
             <span className="text-[11px] text-[#b3b3b3] tabular-nums">
               {Math.floor(progress.current / 60)}:

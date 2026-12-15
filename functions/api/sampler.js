@@ -1,7 +1,10 @@
-import { json, requireParams, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib/http.js";
+import { json, requireParams, apiError, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib/http.js";
 import { getSamplerDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
-import { soundcloudAudio, bandcampAudio } from "../../lib/embeds.js";
+import {
+  soundcloudAudio, bandcampAudio, parseStreamPageUrl, resolveNativeStream,
+} from "../../lib/embeds.js";
+import { apiDegraded, chargeCaller } from "../../lib/rate-limit.js";
 import { normName } from "../../lib/itunes.js";
 // Stage A: all providers default OFF in prod (lib/provider-flags.js);
 // with iTunes off this returns tracks:[] + sourcesChecked:[] and makes
@@ -18,7 +21,36 @@ import { normName } from "../../lib/itunes.js";
 // populated-but-degraded body can never inherit the day TTL. This
 // supersedes the audio-outcome 120s degraded tier on this route;
 // legOutcomes remain the breaker-vote channel, not the TTL source.
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, now }) {
+  // Native-stream redirect (iOS autoplay fix): full tracks carry
+  // audioUrl=/api/sampler?stream=1&url=<track page>; signed stream
+  // URLs expire in hours while sampler bodies cache a day, so each
+  // play re-resolves fresh here and 302s to the platform CDN.
+  // parseStreamPageUrl is the SSRF/open-redirect guard (exact
+  // SoundCloud/Bandcamp track-page shapes only; final host
+  // allowlisted in lib/embeds.js). Provider flags gate it like the
+  // sampler itself; failure is a plain 502 the client's audio error
+  // path turns into the embed fallback.
+  const raw = new URL(request.url).searchParams;
+  if (raw.get("stream") === "1") {
+    const parsed = parseStreamPageUrl(raw.get("url") ?? "");
+    if (!parsed) return apiError(400, "validation", "Invalid stream url");
+    const flags = providerFlags(env);
+    if (!flags[parsed.provider] || apiDegraded(env))
+      return apiError(404, "not_found", "Stream unavailable");
+    const gate = await chargeCaller(request, "cost", 2, env, now ?? Date.now());
+    if (!gate.allowed)
+      return json(
+        { error: { code: "rate_limited", message: "Slow down" } },
+        { status: 429, headers: { "Retry-After": String(gate.retryAfterSec) } },
+      );
+    const stream = await resolveNativeStream(parsed.pageUrl).catch(() => null);
+    if (!stream) return apiError(502, "upstream", "Stream unavailable");
+    return new Response(null, {
+      status: 302,
+      headers: { Location: stream.url, "Cache-Control": "private, no-store" },
+    });
+  }
   const { params, response } = requireParams(request, {
     artist: {}, city: { required: false }, country: { required: false, max: 2 },
     limit: { required: false, max: 2 }, fp: { required: false, max: 16 },
