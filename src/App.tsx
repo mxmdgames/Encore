@@ -97,6 +97,11 @@ import {
   selectMixPool,
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
+import {
+  claimPrompt,
+  recordDismissal,
+  recordSignup,
+} from "./encore-updates.js";
 import { embedAdvanceDelayMs, nextIndex } from "./encore-player-chain.js";
 import {
   claimDisplayedArtists,
@@ -844,6 +849,20 @@ export function App() {
     );
   }, [playerNote]);
   const [toast, setToast] = useState<string | null>(null);
+  // Email-updates prompt: only ever set right after a heart, gated
+  // by encore-updates (once/session, never after signup, 30d
+  // dismissal cooldown) and only when the server store is live.
+  const [updatesPrompt, setUpdatesPrompt] = useState<{
+    artist: string;
+    venue: string | null;
+    city: string;
+    state: string | null;
+  } | null>(null);
+  const [updatesScope, setUpdatesScope] = useState<"artist" | "venue" | "both">("both");
+  const [updatesEmail, setUpdatesEmail] = useState("");
+  const [updatesBusy, setUpdatesBusy] = useState(false);
+  const [updatesError, setUpdatesError] = useState<string | null>(null);
+  const updatesConfiguredRef = useRef<boolean | null>(null);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 6000);
@@ -1016,6 +1035,32 @@ export function App() {
       const result = toggleSavedLocal({ event });
       setSavedEvents(listSavedLocal().events as ConcertEvent[]);
       setSavedQuarantined(savedStatus().quarantined);
+      if (result.saved && claimPrompt()) {
+        // Check the store is live before ever showing the prompt;
+        // unconfigured -> stay silent (feature not provisioned yet).
+        const show = () =>
+          setUpdatesPrompt({
+            artist: event.artist,
+            venue:
+              event.venue && !isPlaceholderVenue(event.venue)
+                ? event.venue.trim()
+                : null,
+            city: event.city?.trim() || place.city,
+            state: event.state?.trim() || place.state,
+          });
+        if (updatesConfiguredRef.current === true) show();
+        else if (updatesConfiguredRef.current === null) {
+          fetch("/api/saved?updates=status")
+            .then((r) => r.json())
+            .then((d) => {
+              updatesConfiguredRef.current = Boolean(d?.configured);
+              if (updatesConfiguredRef.current) show();
+            })
+            .catch(() => {
+              updatesConfiguredRef.current = false;
+            });
+        }
+      }
       if (result.refused) {
         announce(
           typeof result.refused === "string" && result.full
@@ -3714,6 +3759,137 @@ export function App() {
           )
         }
       />
+      {updatesPrompt && (
+        <div
+          role="complementary"
+          aria-label="Email updates"
+          style={{
+            bottom: dockOpen
+              ? "calc(var(--encore-stack-h) + var(--encore-dock-h) + 24px)"
+              : "calc(var(--encore-stack-h) + 12px)",
+          }}
+          className="fixed right-2 z-50 w-[min(22rem,calc(100vw-1rem))] rounded-xl bg-[#282828] px-4 py-3 text-sm shadow-2xl ring-1 ring-white/15 md:right-4"
+        >
+          <div className="flex items-start gap-2">
+            <p className="min-w-0 flex-1 font-medium">
+              Want updates on {updatesPrompt.artist}
+              {updatesPrompt.venue ? ` / ${updatesPrompt.venue}` : ""}?
+            </p>
+            <button
+              type="button"
+              aria-label="No thanks"
+              onClick={() => {
+                recordDismissal();
+                setUpdatesPrompt(null);
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] hover:text-white"
+            >
+              <X size={16} />
+            </button>
+          </div>
+          <p className="mt-0.5 text-xs text-[#b3b3b3]">
+            We&apos;ll email you when{" "}
+            {updatesScope === "venue" && updatesPrompt.venue
+              ? `${updatesPrompt.venue} announces a show`
+              : `${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
+            . Only {updatesPrompt.artist}
+            {updatesPrompt.venue ? `/${updatesPrompt.venue}` : ""} updates.
+            No spam, unsubscribe anytime.
+          </p>
+          {updatesPrompt.venue && (
+            <div className="mt-2 flex gap-1.5" role="group" aria-label="Updates for">
+              {(
+                [
+                  ["artist", updatesPrompt.artist],
+                  ["venue", updatesPrompt.venue],
+                  ["both", "Both"],
+                ] as const
+              ).map(([scope, label]) => (
+                <button
+                  key={scope}
+                  type="button"
+                  aria-pressed={updatesScope === scope}
+                  onClick={() => setUpdatesScope(scope)}
+                  className={`max-w-[9rem] truncate rounded-full px-3 py-1 text-xs font-bold transition ${
+                    updatesScope === scope
+                      ? "bg-white text-black"
+                      : "bg-white/10 text-white hover:bg-white/20"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          <form
+            className="mt-2.5 flex gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (updatesBusy) return;
+              setUpdatesBusy(true);
+              setUpdatesError(null);
+              try {
+                const res = await fetch("/api/saved?updates=subscribe", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    email: updatesEmail,
+                    scope: updatesPrompt.venue ? updatesScope : "artist",
+                    artist: updatesPrompt.artist,
+                    venue: updatesPrompt.venue,
+                    city: updatesPrompt.city,
+                    state: updatesPrompt.state,
+                  }),
+                });
+                if (!res.ok) throw new Error(String(res.status));
+                recordSignup();
+                setUpdatesPrompt(null);
+                setToast(
+                  `You're in — we'll email you about ${updatesPrompt.artist} near ${updatesPrompt.city}.`,
+                );
+              } catch {
+                setUpdatesError("That didn't save — check the email and try again.");
+              } finally {
+                setUpdatesBusy(false);
+              }
+            }}
+          >
+            <input
+              type="email"
+              required
+              autoComplete="email"
+              inputMode="email"
+              placeholder="you@email.com"
+              aria-label="Email for updates"
+              value={updatesEmail}
+              onChange={(e) => setUpdatesEmail(e.target.value)}
+              className="min-w-0 flex-1 rounded-full bg-white/10 px-3.5 py-2 text-sm text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
+            />
+            <button
+              type="submit"
+              disabled={updatesBusy}
+              className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+            >
+              {updatesBusy ? "…" : "Notify me"}
+            </button>
+          </form>
+          {updatesError && (
+            <p className="mt-1.5 text-xs text-[#f15e6c]" aria-live="polite">
+              {updatesError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              recordDismissal();
+              setUpdatesPrompt(null);
+            }}
+            className="mt-1.5 text-xs font-medium text-[#b3b3b3] hover:text-white"
+          >
+            No thanks
+          </button>
+        </div>
+      )}
       {toast && (
         <div
           role="status"

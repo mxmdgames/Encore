@@ -103,6 +103,8 @@ committed, never pasted into docs or chat.
 | `ENCORE_API_DEGRADED` | API kill switch (`lib/rate-limit.js`); match the setting declared in `wrangler.toml`, flip only during an incident | `wrangler.toml` `[vars]` | dashboard env |
 | `ENCORE_RATE_LIMIT_SECRET` | Secret keying rate-limit buckets; without it buckets use a per-isolate random secret and don't match across isolates (weaker limiting) | `wrangler pages secret put` | dashboard env, marked sensitive |
 | `YOUTUBE_API_KEY` | Optional: festival vlogs (`functions/api/vlogs.js`). Absent → degraded empty vlogs + search link, never fabricated videos | `wrangler pages secret put` (optional) | dashboard env, marked sensitive (optional) |
+| `KV_REST_API_URL` / `UPSTASH_REDIS_REST_URL` | Email-updates store (Upstash Redis REST, `lib/updates.js`). Absent → signup API 503s and the heart prompt never shows. Provision via Vercel Marketplace → Upstash (free) or upstash.com; the integration injects the `KV_REST_API_*` names | secret (optional) | dashboard env (optional) |
+| `KV_REST_API_TOKEN` / `UPSTASH_REDIS_REST_TOKEN` | Secret token for the email-updates store | secret (optional) | dashboard env, marked sensitive (optional) |
 
 Conditional sink names — **module landed dark, not yet wired, do not
 provision yet.** `lib/sink-https.js` now reads the names below, but no

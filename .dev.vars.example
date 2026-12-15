@@ -29,3 +29,11 @@
 # AXIOM_INGEST_TOKEN=
 # Non-secret identifier, still production-dashboard only.
 # AXIOM_DATASET=
+
+# Email-updates store (lib/updates.js): Upstash Redis REST.
+# Vercel Marketplace Upstash integration injects KV_REST_API_*;
+# direct Upstash uses UPSTASH_REDIS_REST_*. Absent -> signup off.
+# KV_REST_API_URL=
+# KV_REST_API_TOKEN=<redacted>
+# UPSTASH_REDIS_REST_URL=
+# UPSTASH_REDIS_REST_TOKEN=<redacted>
