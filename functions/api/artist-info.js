@@ -1,6 +1,7 @@
 import { json, requireParams, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib/http.js";
 import { getArtistInfoDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
+import { getArtistSchedule } from "../../lib/zz-source-adapters.js";
 // iTunes metadata, exact-match only, gated by the iTunes provider flag
 // (off by default in prod: info:null, no upstream request). No
 // match/upstream fail = 200 {info:null} (shim hides the card) rather
@@ -13,6 +14,30 @@ import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
 // audio-outcome 120s degraded tier on this route. `status` in the
 // body is additive; the shim ignores it.
 export async function onRequestGet({ request, env }) {
+  // Global artist schedule rides this function (?schedule=1) — Vercel
+  // Hobby caps at 12 serverless functions and the tree is at the cap.
+  // Exact-name Songkick resolution; ambiguous/no-exact returns
+  // candidates, the pick re-asks with id+slug. Body status is the
+  // contract (ok|empty|ambiguous|no_exact_match|down|timeout).
+  if (new URL(request.url).searchParams.get("schedule") === "1") {
+    const { params, response } = requireParams(request, {
+      artist: { max: 120 }, schedule: { max: 2 },
+      id: { required: false, max: 20 },
+      slug: { required: false, max: 120 },
+    });
+    if (response) return response;
+    const result = await getArtistSchedule(params.artist, {
+      artistId: params.id ?? null,
+      artistSlug: params.slug ?? null,
+    });
+    return json(result, {
+      cache: outcomeCache({
+        failed: result.status === "down" || result.status === "timeout",
+        empty: result.status !== "ok",
+        positive: CACHE_POSITIVE_DAY,
+      }),
+    });
+  }
   const { params, response } = requireParams(request, {
     artist: {}, city: { required: false }, country: { required: false, max: 2 },
     fp: { required: false, max: 16 },

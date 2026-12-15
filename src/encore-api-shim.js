@@ -960,6 +960,29 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
       }
     },
 
+    // Global artist schedule (/api/artist-info?schedule=1): exact-name
+    // Songkick resolution server-side; ambiguous/no-exact returns
+    // candidates, pick re-asks with id+slug. Any transport/shape
+    // failure degrades to down — never empty (no-tour) by accident.
+    getArtistSchedule: async ({ artist, id = null, slug = null }) => {
+      const STATUSES = ["ok", "empty", "ambiguous", "no_exact_match", "down", "timeout"];
+      try {
+        const r = await get(`/artist-info${qs({ artist, id, slug, schedule: 1 })}`);
+        const events = Array.isArray(r?.events) ? r.events : [];
+        const status = STATUSES.includes(r?.status)
+          ? r.status : events.length > 0 ? "ok" : "down";
+        return {
+          status,
+          artist: r?.artist ?? null,
+          candidates: Array.isArray(r?.candidates) ? r.candidates : [],
+          events,
+          degraded: Boolean(r?.degraded) || status === "down" || status === "timeout",
+        };
+      } catch {
+        return { status: "down", artist: null, candidates: [], events: [], degraded: true };
+      }
+    },
+
     getArtistAudio: ({ artist }) => getArtistAudio({ artist }),
 
     getLineupAudio: async ({ artists }) => {

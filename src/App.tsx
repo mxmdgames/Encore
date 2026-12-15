@@ -791,6 +791,24 @@ export function App() {
   const queryApplied = effectiveQuery !== "";
   const showSearchHint =
     artistInput.trim() !== "" && effectiveArtistQuery(artistInput) === "";
+  // Global artist schedule: exact-name Songkick resolution server-side
+  // (/api/artist-schedule). schedulePick holds a disambiguation choice
+  // (id+slug) for the current query only; a new query resets it.
+  const [schedulePick, setSchedulePick] = useState<
+    { id: string; slug: string; name: string } | null
+  >(null);
+  useEffect(() => { setSchedulePick(null); }, [effectiveQuery]);
+  const scheduleQuery = useQuery({
+    queryKey: ["artist-schedule", effectiveQuery, schedulePick?.id ?? null],
+    queryFn: () => api.getArtistSchedule({
+      artist: schedulePick?.name ?? effectiveQuery,
+      id: schedulePick?.id ?? null,
+      slug: schedulePick?.slug ?? null,
+    }),
+    enabled: queryApplied,
+    staleTime: 5 * 60_000,
+    retry: 1,
+  });
   const [visibleCount, setVisibleCount] = useState(36);
   useEffect(() => {
     setVisibleCount(36);
@@ -2253,6 +2271,129 @@ export function App() {
                 <p className="mt-1.5 text-xs text-[#b3b3b3]" aria-live="polite">
                   Type at least 2 characters to search artists and venues.
                 </p>
+              )}
+
+              {queryApplied && (
+                <section aria-label="Artist schedule" className="mt-3 rounded-2xl bg-[#1f1f1f] p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base font-bold">
+                      {scheduleQuery.data?.artist?.name ?? artistQuery} — full schedule
+                    </h2>
+                    {scheduleQuery.data?.status === "ok" &&
+                      scheduleQuery.data.events.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const first = scheduleQuery.data!.events[0] as ConcertEvent;
+                          playCard({ ...first, isFestival: false, artists: [first.artist] });
+                        }}
+                        className="flex items-center gap-1.5 rounded-full bg-[#1db954] px-4 py-1.5 text-xs font-bold text-black transition hover:bg-[#1ed760]"
+                      >
+                        <Play size={13} /> Play sampler
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#b3b3b3]">
+                    Every upcoming city for this artist via Songkick. Shows near {place.city} are in the list below.
+                  </p>
+                  {scheduleQuery.isLoading ? (
+                    <p className="mt-3 text-sm text-[#b3b3b3]" aria-live="polite">
+                      Finding {artistQuery}&rsquo;s tour dates…
+                    </p>
+                  ) : scheduleQuery.data?.status === "down" ||
+                    scheduleQuery.data?.status === "timeout" ? (
+                    <p className="mt-3 text-sm text-[#b3b3b3]">
+                      Couldn&rsquo;t load the full schedule just now — that&rsquo;s a lookup failure, not a sign they aren&rsquo;t touring.{" "}
+                      <button type="button" onClick={() => void scheduleQuery.refetch()} className="font-bold text-white underline">
+                        Try again
+                      </button>
+                    </p>
+                  ) : scheduleQuery.data?.status === "ambiguous" ||
+                    scheduleQuery.data?.status === "no_exact_match" ? (
+                    <div className="mt-3">
+                      <p className="text-sm text-[#b3b3b3]">
+                        {scheduleQuery.data.status === "ambiguous"
+                          ? `More than one artist is named “${artistQuery}” — pick the right one:`
+                          : scheduleQuery.data.candidates.length > 0
+                            ? `No exact match for “${artistQuery}”. Did you mean:`
+                            : `No artist named “${artistQuery}” found on Songkick.`}
+                      </p>
+                      {scheduleQuery.data.candidates.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {scheduleQuery.data.candidates.map((c) => (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() => setSchedulePick(c)}
+                              className="rounded-full border border-[#727272] px-4 py-1.5 text-xs font-bold transition hover:border-white"
+                            >
+                              {c.name}
+                              {c.upcomingCount != null
+                                ? ` · ${c.upcomingCount} upcoming`
+                                : ""}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : scheduleQuery.data?.status === "empty" ? (
+                    <p className="mt-3 text-sm text-[#b3b3b3]">
+                      No upcoming shows listed for {scheduleQuery.data.artist?.name ?? artistQuery} right now.
+                    </p>
+                  ) : scheduleQuery.data?.status === "ok" ? (
+                    <ul className="mt-2 divide-y divide-[#2a2a2a]">
+                      {(scheduleQuery.data.events as ConcertEvent[]).map((e) => (
+                        <li key={e.id} className="flex items-center gap-3 py-2.5">
+                          <div className="w-24 shrink-0">
+                            <p className="text-sm font-bold">{fmtDate(e.date)}</p>
+                            {e.endDate && e.endDate !== e.date && (
+                              <p className="text-xs text-[#b3b3b3]">to {fmtDate(e.endDate)}</p>
+                            )}
+                            {fmtTime(e.time) && e.time !== "03:30" && (
+                              <p className="text-xs text-[#b3b3b3]">{fmtTime(e.time)}</p>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setOpenEvent(e)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="truncate text-sm font-bold">
+                              {e.city ?? "City TBA"}
+                              {e.state ? `, ${e.state}` : e.country ? `, ${e.country}` : ""}
+                              {e.isFestival && (
+                                <span className="ml-2 rounded-full bg-[#5038a0] px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase">
+                                  Festival
+                                </span>
+                              )}
+                            </p>
+                            <p className="truncate text-xs text-[#b3b3b3]">
+                              {e.isFestival && e.name !== e.artist ? `${e.name} · ` : ""}
+                              {venueLabel(e)}
+                            </p>
+                          </button>
+                          {e.city && e.state && (
+                            <button
+                              type="button"
+                              onClick={() => geocodeMutation.mutate(`${e.city}, ${e.state}`)}
+                              className="shrink-0 rounded-full border border-[#727272] px-3 py-1.5 text-xs font-bold transition hover:border-white"
+                            >
+                              View city
+                            </button>
+                          )}
+                          <a
+                            href={e.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex shrink-0 items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black transition hover:scale-[1.03]"
+                          >
+                            <Ticket size={13} /> Tickets
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </section>
               )}
 
 

@@ -147,6 +147,13 @@ export const api: {
     degraded: boolean; reason: string | null; fetchedAt: string | null;
   }>;
   health(): Promise<any>;
+  getArtistSchedule(args: { artist: string; id?: string | null; slug?: string | null }): Promise<{
+    status: "ok" | "empty" | "ambiguous" | "no_exact_match" | "down" | "timeout";
+    artist: { id: string; slug: string; name: string; upcomingCount: number | null } | null;
+    candidates: { id: string; slug: string; name: string; upcomingCount: number | null }[];
+    events: any[];
+    degraded: boolean;
+  }>;
   getArtistAudio(args: { artist: string }): Promise<{
     info: any; tracks: any[]; sourcesUsed: string[];
     // Stage A capability contract: providers null = unknown (both legs
