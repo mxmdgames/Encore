@@ -49,6 +49,41 @@ export async function onRequestGet({ request, env }) {
     for (const t of [...sc, ...bc]) {
       if (!t.durationSec && twinDuration.has(normName(t.title)))
         t.durationSec = twinDuration.get(normName(t.title));
+    }
+    // No twin in the preview set: one targeted iTunes title lookup
+    // per full track (exact artist + exact title, parallel, cached
+    // with the day-TTL body). Still no match = duration stays null
+    // and the client simply runs no end timer for that track.
+    if (flags.itunes) {
+      await Promise.all(
+        [...sc, ...bc]
+          .filter((t) => !t.durationSec)
+          .map(async (t) => {
+            try {
+              const q = new URLSearchParams({
+                term: `${params.artist} ${t.title}`,
+                entity: "song", limit: "5",
+                country: storefront(params.country),
+              });
+              const res = await fetch(`https://itunes.apple.com/search?${q}`, {
+                signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+              });
+              if (!res.ok) return;
+              const data = await res.json();
+              const hit = (data.results ?? []).find(
+                (r) =>
+                  normName(r.trackName) === normName(t.title) &&
+                  normName(r.artistName) === normName(params.artist) &&
+                  r.trackTimeMillis > 0,
+              );
+              if (hit) t.durationSec = Math.round(hit.trackTimeMillis / 1000);
+            } catch {
+              // duration is an enhancement, never a failure
+            }
+          }),
+      );
+    }
+    for (const t of [...sc, ...bc]) {
       const k = `${normName(t.title)}|${t.kind}`;
       if (seen.has(k)) continue;
       seen.add(k);
