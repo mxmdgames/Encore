@@ -1,16 +1,17 @@
-import { json, requireParams, apiError } from "../../lib/http.js";
+import { json, requireParams, apiError, rateLimited } from "../../lib/http.js";
+import { chargeCaller } from "../../lib/rate-limit.js";
 import { vividPrice } from "../../lib/vivid.js";
 import { verifyEvent, VERIFY_SOURCES } from "../../lib/verify.js";
 // Vivid Seats lowest-price lookup (artifact enrichPrices parity, keyless).
 // Unknown stays price:null = "Price not listed", never invented.
 //
-// verify=1 mode (Kim 2026-12-15, "check if it's sold out
+// verify=1 mode (2026-12-15, "check if it's sold out
 // everytime"): live sold-out/price verification of ONE event
 // against its source page, bypassing the city cache, result
 // cached per event in Redis for exactly 30 minutes. Rides this
 // route — Vercel Hobby 12-function cap, no new function file.
 // Unknown stays status:"unknown" (couldn't verify), never faked.
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, now }) {
   const sp = new URL(request.url).searchParams;
   if (sp.get("verify") === "1") {
     const { params, response } = requireParams(request, {
@@ -23,6 +24,8 @@ export async function onRequestGet({ request, env }) {
     if (!Object.hasOwn(VERIFY_SOURCES, params.source))
       return apiError(400, "validation", "Invalid query params",
         [{ path: "source", message: "unknown source" }]);
+    const gate = await chargeCaller(request, "scrape", 3, env, now ?? Date.now());
+    if (!gate.allowed) return rateLimited(gate.retryAfterSec);
     const body = await verifyEvent({
       url: params.url, source: params.source,
       artist: params.artist ?? "", date: params.date ?? null,
@@ -41,6 +44,8 @@ export async function onRequestGet({ request, env }) {
     state: { required: false, max: 2 }, venue: { required: false, max: 200 },
   });
   if (response) return response;
+  const gate = await chargeCaller(request, "scrape", 2, env, now ?? Date.now());
+  if (!gate.allowed) return rateLimited(gate.retryAfterSec);
   const body = await vividPrice({
     artist: params.artist, date: params.date ?? null,
     city: params.city ?? null, state: params.state ?? null,

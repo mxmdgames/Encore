@@ -49,8 +49,13 @@ self.addEventListener("fetch", (e) => {
     e.respondWith((async () => {
       try {
         const res = await fetch(req);
-        const cache = await caches.open(SHELL);
-        cache.put("/", res.clone()).catch(() => {});
+        // Only a successful HTML shell may become the offline
+        // fallback — an error/JSON response must never pose as it.
+        if (res.ok &&
+            (res.headers.get("content-type") ?? "").includes("text/html")) {
+          const cache = await caches.open(SHELL);
+          cache.put("/", res.clone()).catch(() => {});
+        }
         return res;
       } catch {
         const cache = await caches.open(SHELL);

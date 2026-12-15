@@ -1206,7 +1206,7 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
     },
 
     // Live sold-out/price verification for one event detail
-    // (Kim 2026-12-15): server re-fetches the source page bypassing
+    // (2026-12-15): server re-fetches the source page bypassing
     // city cache, caches the result 30m per event. Closed status
     // set validated here; anything unrecognized is "unknown"
     // (couldn't verify), never available/sold-out by default.

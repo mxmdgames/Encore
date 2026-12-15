@@ -1,4 +1,5 @@
-import { json, requireParams, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib/http.js";
+import { json, requireParams, outcomeCache, CACHE_POSITIVE_DAY, rateLimited } from "../../lib/http.js";
+import { chargeCaller } from "../../lib/rate-limit.js";
 import { getArtistInfoDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
 import { getArtistSchedule } from "../../lib/zz-source-adapters.js";
@@ -19,7 +20,7 @@ import {
 // inherits the day TTL — ok positive day. Supersedes the
 // audio-outcome 120s degraded tier on this route. `status` in the
 // body is additive; the shim ignores it.
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, now }) {
   // Global artist schedule rides this function (?schedule=1) — Vercel
   // Hobby caps at 12 serverless functions and the tree is at the cap.
   // Exact-name Songkick resolution; ambiguous/no-exact returns
@@ -32,6 +33,8 @@ export async function onRequestGet({ request, env }) {
       slug: { required: false, max: 120 },
     });
     if (response) return response;
+    const gate = await chargeCaller(request, "scrape", 6, env, now ?? Date.now());
+    if (!gate.allowed) return rateLimited(gate.retryAfterSec);
     // Shared cache (lib/city-cache.js): schedules change slowly;
     // same 24h TTL / fresh window / date re-filter as city pools.
     const store = cacheStore(env);
@@ -98,7 +101,7 @@ export async function onRequestGet({ request, env }) {
 // the shared resolution cache, so repeat grids are Redis reads.
 // Body: {artists: string[<=36]} -> {meta:[{artist,genre,artwork}]}
 // (only found entries, same contract as shim getArtistMeta).
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, now }) {
   let payload;
   try { payload = await request.json(); } catch { payload = null; }
   const artists = Array.isArray(payload?.artists)
@@ -108,6 +111,9 @@ export async function onRequestPost({ request, env }) {
     : [];
   if (!artists.length)
     return json({ meta: [] }, { cache: "no-store" });
+  const gate = await chargeCaller(request, "scrape",
+    Math.ceil(artists.length / 3), env, now ?? Date.now());
+  if (!gate.allowed) return rateLimited(gate.retryAfterSec);
   const flags = providerFlags(env);
   const fingerprint = flagsFingerprint(flags);
   const out = new Array(artists.length).fill(null);

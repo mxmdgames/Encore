@@ -12,7 +12,8 @@
 // headliner-only bill and the shim's catch degrades exactly as it
 // did when this route 404'd. Validation failures -> 400 no-store.
 // No request headers/cookies are passed to the lib; nothing logged.
-import { json, requireParams, apiError } from "../../lib/http.js";
+import { json, requireParams, apiError, rateLimited } from "../../lib/http.js";
+import { chargeCaller } from "../../lib/rate-limit.js";
 import { getEventLineup } from "../../lib/zz-source-adapters.js";
 
 const SOURCES = ["Songkick", "Ticketmaster", "Eventbrite", "StubHub", "JamBase", "Dice"];
@@ -23,7 +24,7 @@ const CACHE = {
   unsupported: "public, max-age=3600, s-maxage=21600",
 };
 
-export async function onRequestGet({ request }) {
+export async function onRequestGet({ request, env, now }) {
   const { params: q, response } = requireParams(request, {
     url: { max: 500 },
     source: { max: 20 },
@@ -42,6 +43,8 @@ export async function onRequestGet({ request }) {
   if (festival !== null && festival !== "1")
     issues.push({ path: "festival", message: "must be 1 or absent" });
   if (issues.length) return apiError(400, "validation", "Invalid query params", issues);
+  const gate = await chargeCaller(request, "scrape", 4, env, now ?? Date.now());
+  if (!gate.allowed) return rateLimited(gate.retryAfterSec);
 
   const body = await getEventLineup({
     url: q.url, source: q.source,

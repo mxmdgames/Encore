@@ -448,7 +448,7 @@ function presetRange(preset: DatePreset): { start: string | null; end: string | 
 // same-title covers by different artists both stay. Within one artist,
 // variant suffixes (remix/acoustic/radio edit/…) collapse to one slot.
 // Full SoundCloud/Bandcamp songs lead each artist's pool, iTunes
-// previews follow (Kim 2026-12-15 full-track priority); quota and
+// previews follow (2026-12-15 full-track priority); quota and
 // snake order unchanged, so round one hears full songs.
 function canonicalProviderId(source: string, id: string): string | null {
   const prefixed = /^(itunes|deezer):(\d+)$/.exec(id);
@@ -890,6 +890,7 @@ export function App() {
   const [updatesBusy, setUpdatesBusy] = useState(false);
   const [updatesError, setUpdatesError] = useState<string | null>(null);
   const updatesConfiguredRef = useRef<boolean | null>(null);
+  const updatesSendingRef = useRef(false);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 6000);
@@ -1082,6 +1083,7 @@ export function App() {
             .then((r) => r.json())
             .then((d) => {
               updatesConfiguredRef.current = Boolean(d?.configured);
+              updatesSendingRef.current = Boolean(d?.sendingConfigured);
               if (updatesConfiguredRef.current) show();
             })
             .catch(() => {
@@ -2473,7 +2475,7 @@ export function App() {
     return () => clearTimeout(t);
   }, [nowPlaying?.playing, currentTrack?.key, currentTrack?.embedUrl, embedConfirmedKey]);
 
-  // Playlist chain (Kim 2026-12-15): auto-advance across every
+  // Playlist chain (2026-12-15): auto-advance across every
   // provider with no tap between songs. Native = ended event,
   // SoundCloud = Widget finish; Bandcamp has no end event, so a
   // duration timer (iTunes-twin duration + load margin) advances
@@ -3882,7 +3884,9 @@ export function App() {
             </button>
           </div>
           <p className="mt-0.5 text-xs text-[#b3b3b3]">
-            We&apos;ll email you when{" "}
+            {updatesSendingRef.current
+              ? "We'll email you to confirm, then when "
+              : "Email sending isn't live yet — sign up now and we'll email you to confirm once it is, then when "}
             {updatesScope === "venue" && updatesPrompt.venue
               ? `${updatesPrompt.venue} announces a show`
               : `${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
@@ -3939,7 +3943,9 @@ export function App() {
                 recordSignup();
                 setUpdatesPrompt(null);
                 setToast(
-                  `You're in — we'll email you about ${updatesPrompt.artist} near ${updatesPrompt.city}.`,
+                  updatesSendingRef.current
+                    ? `Almost there — check your email to confirm updates for ${updatesPrompt.artist} near ${updatesPrompt.city}.`
+                    : `Saved — email sending isn't live yet, so no email for now. We'll ask you to confirm by email once it is.`,
                 );
               } catch {
                 setUpdatesError("That didn't save — check the email and try again.");
@@ -4018,6 +4024,7 @@ export function App() {
             title={`${currentTrack.title} by ${currentTrack.artist} on ${currentTrack.source}`}
             src={currentTrack.embedUrl ?? undefined}
             allow="autoplay; encrypted-media"
+            referrerPolicy="no-referrer"
             onLoad={() => {
               if (isProviderSource(currentTrack.source, "soundcloud"))
                 armEmbedWidget();
@@ -4939,7 +4946,7 @@ function EventDetail({
   // unsupported server-side, so never ask for them.
   const canFetchBill = ["Songkick", "JamBase", "Ticketmaster", "Dice"].includes(event.source);
 
-  // Live sold-out/price verification (Kim 2026-12-15): listings are
+  // Live sold-out/price verification (2026-12-15): listings are
   // cached, so opening detail re-checks the source page live
   // (server caches the result 30m per event). Runs alongside —
   // never blocks tickets/playback; result updates in place and

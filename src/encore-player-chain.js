@@ -1,4 +1,4 @@
-// Playlist chain logic (Kim, 2026-12-15: "function like a Spotify
+// Playlist chain logic (2026-12-15: "function like a Spotify
 // playlist" — auto-advance across every provider, no tap between
 // songs). Pure decisions live here so the advance state machine is
 // unit-testable without a browser:

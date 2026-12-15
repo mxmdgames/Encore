@@ -1,4 +1,4 @@
-// Full-track priority (Kim, 2026-12-15): whenever an exact-artist
+// Full-track priority (2026-12-15): whenever an exact-artist
 // full SoundCloud/Bandcamp song is available it plays before iTunes
 // 30s previews, in Tonight Mix and samplers generally. Ordering is
 // stable within each kind (provider order preserved); a preview
@@ -33,7 +33,7 @@ export function orderFullFirst(tracks) {
   return [...full, ...previews];
 }
 
-// Sprinkle (Kim, 2026-12-15): in multi-artist mixes, preview-only
+// Sprinkle (2026-12-15): in multi-artist mixes, preview-only
 // artists (iTunes 30s, no SoundCloud/Bandcamp) must never be left
 // off the playlist or exiled to a back-to-back 30s tail. Full
 // tracks keep priority placement — a full track leads, and previews

@@ -52,9 +52,9 @@ import { is2dpCoord } from "../../../lib/geo.js";
 import { checkForce, clientAddress, forceKeysFor } from "../../../lib/force-refresh.js";
 import { canonicalizeSourceQuery } from "../../../lib/source-canonical.js";
 import {
-  LIMITS, apiDegraded, callerBucketKey, chargeBucket, chargeCaller,
-  chargeGlobalFanout, fanoutCost, gateDecision, limiterMode,
-  recordAttempt, singleflight,
+  apiDegraded, chargeCaller, chargeGlobalFanoutShared, fanoutCost,
+  gateDecision, limiterMode, recordAttempt, refundCaller,
+  refundGlobalFanout, singleflight,
 } from "../../../lib/rate-limit.js";
 import { incrementCounter } from "../../../lib/observability.js";
 import { unknownLaneBounds } from "../../../lib/search-bounds.js";
@@ -186,13 +186,22 @@ export async function onRequestGet({ request, params, env, now }) {
   // or fan-out. A refused force keeps the 1645 contract (429 +
   // shim fallback to this same lane's cached payload).
   const gate = gateDecision(key, { force }, nowMs);
-  if (gate.action === "serve")
-    return respond(gate.record.body, {
+  if (gate.action === "refuse-force")
+    return forceSuppressed(gate.retryAfterSec);
+  // A clean/empty fresh gate payload serves immediately. A
+  // down/degraded (or stale) gate record must never shadow a
+  // fresh shared-cache entry another isolate/user already
+  // scraped (audit MEDIUM 4): check Redis first, and only serve
+  // the gate record when Redis has nothing.
+  const gateBody = gate.action === "serve" ? gate.record.body : null;
+  const gateShadows = gateBody &&
+    (gate.stale || gateBody.status === "down" ||
+     gateBody.status === "timeout" || gateBody.degraded);
+  if (gateBody && !gateShadows)
+    return respond(gateBody, {
       stale: gate.stale, retryAfterSec: gate.retryAfterSec,
       cacheState: "isolate",
     });
-  if (gate.action === "refuse-force")
-    return forceSuppressed(gate.retryAfterSec);
 
   // Shared server-side city cache (lib/city-cache.js): another
   // user's scrape of this city today serves here with zero fan-out
@@ -224,6 +233,11 @@ export async function onRequestGet({ request, params, env, now }) {
       return respond(body, { cacheState: fresh ? "hit" : "stale" });
     }
   }
+  if (gateBody)
+    return respond(gateBody, {
+      stale: gate.stale, retryAfterSec: gate.retryAfterSec,
+      cacheState: "isolate",
+    });
 
   // Fan-out, singleflighted per canonical key. The claim is
   // synchronous; budget checks run inside the leader so followers
@@ -233,19 +247,17 @@ export async function onRequestGet({ request, params, env, now }) {
     // Layer 2: per-caller cost (+ force) buckets. Charged only here,
     // on an actual origin miss; gated serves above charged 0 (I5).
     const cost = fanoutCost(name, { geocode: !query.state, force });
-    const charged = []; // [bucketKey, limit, cost] for refund on later denial
+    const charged = []; // [routeClass, units] for refund on later denial
     const charge = async (routeClass, units) => {
-      if (mode === "off") return { allowed: true };
-      const bucketKey = await callerBucketKey(request, routeClass, env, nowMs);
-      if (!bucketKey) return { allowed: true }; // no trusted IP: global caps only
-      const res = chargeBucket(bucketKey, LIMITS[routeClass], units, nowMs, mode);
+      const res = await chargeCaller(request, routeClass, units, env, nowMs);
       if (res.allowed && mode === "enforce")
-        charged.push([bucketKey, LIMITS[routeClass], units]);
+        charged.push([routeClass, units]);
       return res;
     };
-    const refund = () => {
-      for (const [bucketKey, limit, units] of charged)
-        chargeBucket(bucketKey, limit, -units, nowMs, "enforce");
+    const refund = async () => {
+      for (const [routeClass, units] of charged)
+        await refundCaller(request, routeClass, units, env, nowMs)
+          .catch(() => {});
       charged.length = 0;
     };
     const staleOr = (retryAfterSec, makeResponse) =>
@@ -261,15 +273,15 @@ export async function onRequestGet({ request, params, env, now }) {
     }
     const costGate = await charge("cost", cost);
     if (!costGate.allowed) {
-      refund();
+      await refund();
       return staleOr(costGate.retryAfterSec,
         () => rateLimited(costGate.retryAfterSec));
     }
     // Layer 4: global cold fan-out budget. Exhaustion degrades to
     // stale / empty-degraded, never an error (spec §4 row 6).
-    const globalGate = chargeGlobalFanout(nowMs, mode);
+    const globalGate = await chargeGlobalFanoutShared(nowMs, env);
     if (!globalGate.allowed) {
-      refund();
+      await refund();
       // Stale serve keeps the recorded envelope's own laneBounds
       // paired with its events; only the synthetic empty below gets
       // explicit all-null bounds (lane never ran: unknown, never
@@ -299,10 +311,10 @@ export async function onRequestGet({ request, params, env, now }) {
         name, params: query, client: clientAddress(request), env, nowMs,
       }), nowMs);
       if (!floor.allowed) {
-        refund();
+        await refund();
         // Global slot was consumed by a fan-out that will not run;
         // refund it the same way.
-        chargeBucket("global:fanout", LIMITS.globalFanout, -1, nowMs, "enforce");
+        await refundGlobalFanout(nowMs, env).catch(() => {});
         return forceSuppressed(floor.retryAfterSec);
       }
     }

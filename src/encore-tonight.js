@@ -1,4 +1,4 @@
-// Tonight Mix pool selection + shareable night links (Kim,
+// Tonight Mix pool selection + shareable night links (
 // 2026-12-15: flagship differentiator — "one tap hears your whole
 // city tonight; one link shares that night").
 //
@@ -209,13 +209,10 @@ export function decodeNightParams(search) {
   const city = cityRaw.length >= 2 && cityRaw.length <= 60 ? cityRaw : null;
   const stateRaw = (params.get("state") ?? "").trim();
   const state = /^[A-Za-z]{2}$/.test(stateRaw) ? stateRaw.toUpperCase() : null;
-  const lat = Number(params.get("lat"));
-  const lng = Number(params.get("lng"));
-  const coords =
-    Number.isFinite(lat) && Number.isFinite(lng) &&
-    Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && (lat !== 0 || lng !== 0)
-      ? { lat: Math.round(lat * 100) / 100, lng: Math.round(lng * 100) / 100 }
-      : null;
+  // lat/lng params are deliberately ignored (never trusted from a
+  // share link — they could carry a precise location the encoder
+  // never emits); the recipient geocodes city+state on open.
+  const coords = null;
   const whenRaw = (params.get("when") ?? "").trim();
   const when = WHEN_PRESETS.includes(whenRaw) || isIsoDate(whenRaw) ? whenRaw : null;
   const genres = (params.get("genre") ?? "")

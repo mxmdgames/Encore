@@ -1,7 +1,8 @@
 import {
-  json, requireParams, CACHE_FAIL_60, CACHE_EMPTY_3600, CACHE_PHOTO_HIT_CAPPED,
-  CACHE_PHOTO_GENERIC_HIT, CACHE_PHOTO_DEGRADED_3600,
+  json, requireParams, rateLimited, CACHE_FAIL_60, CACHE_EMPTY_3600,
+  CACHE_PHOTO_HIT_CAPPED, CACHE_PHOTO_GENERIC_HIT, CACHE_PHOTO_DEGRADED_3600,
 } from "../../lib/http.js";
+import { chargeCaller } from "../../lib/rate-limit.js";
 import { getPhoto } from "../../lib/photos.js";
 import { isGenericArtistName } from "../../lib/generic-gate.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
@@ -78,7 +79,7 @@ export async function onRequestGet({ request, env }) {
 // Batch card images: one POST for a grid instead of per-card
 // fan-out; pool of 4 over the shared resolution cache.
 // Body {artists: string[<=36]} -> {images:[{artist,image}]}
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, now }) {
   let payload;
   try { payload = await request.json(); } catch { payload = null; }
   const artists = Array.isArray(payload?.artists)
@@ -87,6 +88,9 @@ export async function onRequestPost({ request, env }) {
         .map((a) => a.trim().slice(0, 120)))].slice(0, 36)
     : [];
   if (!artists.length) return json({ images: [] }, { cache: "no-store" });
+  const gate = await chargeCaller(request, "scrape",
+    Math.ceil(artists.length / 3), env, now ?? Date.now());
+  if (!gate.allowed) return rateLimited(gate.retryAfterSec);
   const flags = providerFlags(env);
   const out = new Array(artists.length).fill(null);
   let next = 0;

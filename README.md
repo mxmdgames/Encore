@@ -105,6 +105,11 @@ committed, never pasted into docs or chat.
 | `YOUTUBE_API_KEY` | Optional: festival vlogs (`functions/api/vlogs.js`). Absent → degraded empty vlogs + search link, never fabricated videos | `wrangler pages secret put` (optional) | dashboard env, marked sensitive (optional) |
 | `KV_REST_API_URL` / `UPSTASH_REDIS_REST_URL` | Email-updates store (Upstash Redis REST, `lib/updates.js`). Absent → signup API 503s and the heart prompt never shows. Provision via Vercel Marketplace → Upstash (free) or upstash.com; the integration injects the `KV_REST_API_*` names | secret (optional) | dashboard env (optional) |
 | `KV_REST_API_TOKEN` / `UPSTASH_REDIS_REST_TOKEN` | Secret token for the email-updates store | secret (optional) | dashboard env, marked sensitive (optional) |
+| `CRON_SECRET` | Secret bearer token for the daily email-updates checker + cache warming (`/api/saved?updates=check`); absent → checker refuses | secret (optional) | dashboard env, marked sensitive (optional) |
+| `RESEND_API_KEY` | Secret: enables confirmation/digest email sending via Resend; absent → dry-run, no email sent | secret (optional) | dashboard env, marked sensitive (optional) |
+| `UPDATES_FROM` | Optional sender identity override for update emails | dashboard env (optional) | dashboard env (optional) |
+| `UPDATES_BASE_URL` | Optional link-base override for confirm/unsubscribe URLs in update emails | dashboard env (optional) | dashboard env (optional) |
+| `TICKETMASTER_API_KEY` | Secret: Ticketmaster Discovery API key; absent → lane stays off/keyless-safe | secret (optional) | dashboard env, marked sensitive (optional) |
 
 Conditional sink names — **module landed dark, not yet wired, do not
 provision yet.** `lib/sink-https.js` now reads the names below, but no

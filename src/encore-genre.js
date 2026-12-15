@@ -1,4 +1,4 @@
-// Genre filter logic (Kim, 2026-12-15: "We should be able to filter
+// Genre filter logic (2026-12-15: "We should be able to filter
 // by genre"). Options are derived from the genres actually resolved
 // for the loaded events — never a hardcoded genre list. The only
 // fixed table is a canonicalization map folding near-duplicate

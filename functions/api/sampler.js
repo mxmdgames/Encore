@@ -1,4 +1,4 @@
-import { json, requireParams, apiError, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib/http.js";
+import { json, requireParams, apiError, outcomeCache, CACHE_POSITIVE_DAY, rateLimited } from "../../lib/http.js";
 import { getSamplerDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
 import {
@@ -57,6 +57,8 @@ export async function onRequestGet({ request, env, now }) {
     limit: { required: false, max: 2 }, fp: { required: false, max: 16 },
   });
   if (response) return response;
+  const gate = await chargeCaller(request, "scrape", 2, env, now ?? Date.now());
+  if (!gate.allowed) return rateLimited(gate.retryAfterSec);
   const flags = providerFlags(env);
   const limit = Math.min(5, Math.max(1, Number(params.limit) || 5));
   // Shared resolution cache: track list (page URLs only, stream

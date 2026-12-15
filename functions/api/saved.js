@@ -3,25 +3,43 @@ import { cronAuthorized, runUpdatesCheck } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
-  subscribe,
-  unsubscribe,
-  updatesStore,
-  validateSubscribe,
+  callerWindowId, chargeWindowCounter,
+} from "../../lib/rate-limit.js";
+import {
+  confirmSubscription, sha256Hex, subscribe, unsubscribe,
+  updatesStore, validateSubscribe,
 } from "../../lib/updates.js";
 
 // Saved Shows stay localStorage-only (no server rows, no owner
 // column — see encore-saved-local). This route additionally rides
 // the email-updates signup (12-function Hobby cap: no new file):
-//   GET  /api/saved?updates=status        -> {configured}
+//   GET  /api/saved?updates=status        -> {configured, sendingConfigured}
 //   POST /api/saved?updates=subscribe     -> capture subscription
-//   GET  /api/saved?updates=unsubscribe&token=… -> confirm page
+//   GET  /api/saved?updates=confirm&token= -> confirm page (no mutation)
+//   POST /api/saved?updates=confirm       -> activate (token in body)
+//   GET  /api/saved?updates=unsubscribe&token= -> confirm page
 //   POST /api/saved?updates=unsubscribe   -> delete (token in body)
 // Emails live only in the Upstash store (lib/updates.js); without
 // its env vars every updates action 503s and the client prompt
 // never appears. Nothing here logs or returns an email address.
+//
+// Subscribe abuse posture (audit HIGH 1): double opt-in in
+// lib/updates.js (a POST alone can never cause digest email),
+// constant {ok:true} response (no count/status oracle for
+// enumerating whether an address is subscribed), same-site
+// Origin/Referer + JSON content type required, and Redis-backed
+// rate limits per IP and per email-hash. Fail-closed when the
+// counter store errors: the subscription store is the same
+// Redis, so a counter outage means subscribe could not persist
+// honestly anyway.
 
 const unconfigured = () =>
   apiError(503, "updates_unconfigured", "Email updates aren't set up yet");
+
+const rateLimited = (retryAfterSec) => json(
+  { error: { code: "rate_limited", message: "Too many requests; try again later.", retryAfterSec } },
+  { status: 429, cache: "no-store", headers: { "Retry-After": String(retryAfterSec) } },
+);
 
 const htmlPage = (body) =>
   new Response(
@@ -40,6 +58,31 @@ const htmlPage = (body) =>
     },
   );
 
+// Same-site check for browser POSTs: Origin (always sent by
+// browsers on POST fetch) or Referer must name this host.
+function sameSite(request) {
+  const host = new URL(request.url).host;
+  for (const name of ["origin", "referer"]) {
+    const value = request.headers.get(name);
+    if (!value) continue;
+    try {
+      return new URL(value).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+// Window-counter gate. bucketId is a hash (callerWindowId /
+// email-hash / token-hash), never a raw identifier. Unknown IP
+// collapses to one shared bucket rather than no limit.
+async function windowGate(store, request, scope, env, { limit, windowSec }, fetchImpl) {
+  const id = await callerWindowId(request, scope, env, Date.now())
+    ?? "unknown";
+  return chargeWindowCounter(store, `${scope}:ip:${id}`, { limit, windowSec }, fetchImpl);
+}
+
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const action = url.searchParams.get("updates");
@@ -54,9 +97,8 @@ export async function onRequestGet({ request, env }) {
     if (!store) return unconfigured();
     try {
       const stats = await runUpdatesCheck({ store, env });
-      // Same daily run warms recently-searched cities (Kim: fire
-      // it off with the email check) — time-boxed inside
-      // warmCityCache so total cron runtime stays sane.
+      // Same daily run warms recently-searched cities — time-boxed
+      // inside warmCityCache so total cron runtime stays sane.
       const cache = await warmCityCache({
         store, env, sourceImpl: getSourceEvents,
       }).catch(() => ({ warmed: 0, failures: 1 }));
@@ -66,15 +108,23 @@ export async function onRequestGet({ request, env }) {
     }
   }
   if (action === "status")
-    return json({ configured: Boolean(updatesStore(env)) });
-  if (action === "unsubscribe") {
+    return json({
+      configured: Boolean(updatesStore(env)),
+      // UI copy honesty: only promise a confirmation email when
+      // sending is actually configured.
+      sendingConfigured: Boolean(env?.RESEND_API_KEY),
+    });
+  if (action === "unsubscribe" || action === "confirm") {
     const token = (url.searchParams.get("token") ?? "").replace(/[^a-f0-9]/gi, "");
     // Confirm page: GET never mutates (mail scanners prefetch links).
+    const confirm = action === "confirm";
     return htmlPage(
-      `<h1 style="font-size:1.25rem">Stop Encore email updates?</h1>` +
-        `<form method="post" action="/api/saved?updates=unsubscribe">` +
+      `<h1 style="font-size:1.25rem">${confirm
+        ? "Confirm Encore email updates?"
+        : "Stop Encore email updates?"}</h1>` +
+        `<form method="post" action="/api/saved?updates=${action}">` +
         `<input type="hidden" name="token" value="${token}">` +
-        `<button type="submit" style="background:#1db954;border:0;border-radius:999px;padding:.6rem 1.2rem;font-weight:700">Unsubscribe</button>` +
+        `<button type="submit" style="background:#1db954;border:0;border-radius:999px;padding:.6rem 1.2rem;font-weight:700">${confirm ? "Confirm updates" : "Unsubscribe"}</button>` +
         `</form>`,
     );
   }
@@ -82,12 +132,38 @@ export async function onRequestGet({ request, env }) {
   return json({ saved: [], note: "KV read not wired yet" });
 }
 
-export async function onRequestPost({ request, env }) {
+async function readToken(request, url) {
+  let token = url.searchParams.get("token") ?? "";
+  if (!token) {
+    const text = await request.text().catch(() => "");
+    token = new URLSearchParams(text).get("token") ?? "";
+    if (!token) {
+      try { token = JSON.parse(text)?.token ?? ""; } catch { /* form body */ }
+    }
+  }
+  return token;
+}
+
+export async function onRequestPost({ request, env, fetchImpl }) {
   const url = new URL(request.url);
   const action = url.searchParams.get("updates");
   const store = updatesStore(env);
   if (action === "subscribe") {
     if (!store) return unconfigured();
+    if (!sameSite(request))
+      return apiError(403, "forbidden", "Cross-site subscribe refused");
+    const contentType = request.headers.get("content-type") ?? "";
+    if (!/^application\/json\b/i.test(contentType))
+      return apiError(415, "validation", "Content-Type must be application/json");
+    try {
+      // Per-IP first (counts invalid attempts too, so probing
+      // burns the same budget), then per-email-hash.
+      const ipGate = await windowGate(store, request, "subscribe", env,
+        { limit: 10, windowSec: 3600 }, fetchImpl);
+      if (!ipGate.allowed) return rateLimited(ipGate.retryAfterSec);
+    } catch {
+      return apiError(502, "store_unavailable", "Couldn't save that — try again");
+    }
     let body;
     try {
       body = await request.json();
@@ -97,32 +173,61 @@ export async function onRequestPost({ request, env }) {
     const valid = validateSubscribe(body);
     if (valid.error) return apiError(400, "validation", valid.error);
     try {
-      const result = await subscribe(store, valid);
-      return json({ ok: true, status: "pending", subscriptions: result.count });
+      const emailHash = await sha256Hex(valid.email);
+      const emailGate = await chargeWindowCounter(store,
+        `subscribe:email:${emailHash.slice(0, 32)}`,
+        { limit: 5, windowSec: 3600 }, fetchImpl);
+      if (!emailGate.allowed) return rateLimited(emailGate.retryAfterSec);
+      await subscribe(store, valid, fetchImpl);
+      // Constant response: created/existing/active/pending and
+      // subscription count are never revealed (enumeration oracle).
+      return json({ ok: true });
     } catch {
       return apiError(502, "store_unavailable", "Couldn't save that — try again");
     }
   }
-  if (action === "unsubscribe") {
+  if (action === "confirm" || action === "unsubscribe") {
     if (!store) return unconfigured();
-    let token = url.searchParams.get("token") ?? "";
-    if (!token) {
-      const text = await request.text().catch(() => "");
-      token = new URLSearchParams(text).get("token") ?? "";
-      if (!token) {
-        try { token = JSON.parse(text)?.token ?? ""; } catch { /* form body */ }
-      }
-    }
+    // Token is the credential; no Origin gate (mail clients and
+    // one-click unsubscribe POSTs send none). Rate-limited per IP
+    // and per token-hash; counter faults fail open here — the
+    // token check against the same store still gates the action,
+    // and blocking a legitimate unsubscribe is the worse failure.
     try {
-      const { removed } = await unsubscribe(store, token);
-      if ((request.headers.get("accept") ?? "").includes("text/html")) {
+      const ipGate = await windowGate(store, request, action, env,
+        { limit: 20, windowSec: 3600 }, fetchImpl);
+      if (!ipGate.allowed) return rateLimited(ipGate.retryAfterSec);
+    } catch { /* fail open, see above */ }
+    const token = await readToken(request, url);
+    try {
+      if (typeof token === "string" && /^[a-f0-9]{32,}$/.test(token)) {
+        const tokenGate = await chargeWindowCounter(store,
+          `${action}:token:${(await sha256Hex(token)).slice(0, 32)}`,
+          { limit: 10, windowSec: 3600 }, fetchImpl).catch(() => null);
+        if (tokenGate && !tokenGate.allowed)
+          return rateLimited(tokenGate.retryAfterSec);
+      }
+      const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
+      if (action === "confirm") {
+        const { confirmed } = await confirmSubscription(store, token, fetchImpl);
+        if (wantsHtml)
+          return htmlPage(`<p>${confirmed
+            ? "You're confirmed — we'll email you when new dates are announced."
+            : "That link didn't match a pending subscription — it may already be confirmed."}</p>`);
+        return json({ ok: true, confirmed });
+      }
+      const { removed } = await unsubscribe(store, token, fetchImpl);
+      if (wantsHtml) {
         return htmlPage(
           `<p>${removed ? "You're unsubscribed. No more Encore emails." : "That link didn't match a subscription — you may already be unsubscribed."}</p>`,
         );
       }
       return json({ ok: true, removed });
     } catch {
-      return apiError(502, "store_unavailable", "Couldn't unsubscribe — try again");
+      return apiError(502, "store_unavailable",
+        action === "confirm"
+          ? "Couldn't confirm — try again"
+          : "Couldn't unsubscribe — try again");
     }
   }
   return apiError(404, "not_found", "Unknown action");
