@@ -1,0 +1,392 @@
+{
+ "version": 1,
+ "source": "zz-ldjson-parser-1810.md sections 2/3/5 (44-shape census subset, expanded to named groups)",
+ "contract": "Run ldJsonEvents(html) on each case; result names in order must equal expectNames. Groups B/C/D are asserted currently-empty: flip a case only with an upstream capture/probe observing that shape (1810 section 5), and update the group guard in ldjson-events.test.mjs in the same diff. Artifact mirror: copy this file verbatim and run the same cases against the live parser.",
+ "cases": [
+  {
+   "id": "LD-A01",
+   "group": "A",
+   "name": "canonical object",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"A01\"}</script>",
+   "expectNames": [
+    "A01"
+   ]
+  },
+  {
+   "id": "LD-A02",
+   "group": "A",
+   "name": "top-level array order",
+   "html": "<script type=\"application/ld+json\">[{\"@type\": \"MusicEvent\", \"name\": \"A02a\"}, {\"@type\": \"Festival\", \"name\": \"A02b\"}]</script>",
+   "expectNames": [
+    "A02a",
+    "A02b"
+   ]
+  },
+  {
+   "id": "LD-A03",
+   "group": "A",
+   "name": "multi-block duplicates preserved",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"A03\"}</script><script type=\"application/ld+json\">[{\"@type\": \"MusicEvent\", \"name\": \"A03\"}, {\"@type\": \"MusicEvent\", \"name\": \"A03b\"}]</script>",
+   "expectNames": [
+    "A03",
+    "A03",
+    "A03b"
+   ]
+  },
+  {
+   "id": "LD-A04",
+   "group": "A",
+   "name": "extra attrs before/after type",
+   "html": "<script data-x=\"1\" type=\"application/ld+json\" id=\"ld\">{\"@type\": \"MusicEvent\", \"name\": \"A04\"}</script>",
+   "expectNames": [
+    "A04"
+   ]
+  },
+  {
+   "id": "LD-A05",
+   "group": "A",
+   "name": "newline inside tag",
+   "html": "<script\n type=\"application/ld+json\"\n>{\"@type\": \"MusicEvent\", \"name\": \"A05\"}</script>",
+   "expectNames": [
+    "A05"
+   ]
+  },
+  {
+   "id": "LD-A06",
+   "group": "A",
+   "name": "whitespace around JSON body",
+   "html": "<script type=\"application/ld+json\">  \n{\"@type\": \"MusicEvent\", \"name\": \"A06\"}\n  </script>",
+   "expectNames": [
+    "A06"
+   ]
+  },
+  {
+   "id": "LD-A07",
+   "group": "A",
+   "name": "@graph mixed members filtered",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": [{\"@type\": \"MusicEvent\", \"name\": \"A07a\"}, {\"@type\": \"WebPage\", \"name\": \"A07page\"}, {\"@type\": \"Festival\", \"name\": \"A07b\"}]}</script>",
+   "expectNames": [
+    "A07a",
+    "A07b"
+   ]
+  },
+  {
+   "id": "LD-A08",
+   "group": "A",
+   "name": "@graph inside top array",
+   "html": "<script type=\"application/ld+json\">[{\"@graph\": [{\"@type\": \"MusicEvent\", \"name\": \"A08\"}]}]</script>",
+   "expectNames": [
+    "A08"
+   ]
+  },
+  {
+   "id": "LD-A09",
+   "group": "A",
+   "name": "outer event with @graph dropped, members kept",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"A09outer\", \"@graph\": [{\"@type\": \"MusicEvent\", \"name\": \"A09inner\"}]}</script>",
+   "expectNames": [
+    "A09inner"
+   ],
+   "note": "one-level exclusive expansion"
+  },
+  {
+   "id": "LD-A10",
+   "group": "A",
+   "name": "malformed block beside valid",
+   "html": "<script type=\"application/ld+json\">{\"@type\":\"MusicEvent\",}</script><script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"A10\"}</script>",
+   "expectNames": [
+    "A10"
+   ]
+  },
+  {
+   "id": "LD-A11",
+   "group": "A",
+   "name": "non-object bodies",
+   "html": "<script type=\"application/ld+json\">null</script><script type=\"application/ld+json\">\"hello\"</script><script type=\"application/ld+json\">42</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-A12",
+   "group": "A",
+   "name": "@type filter basic",
+   "html": "<script type=\"application/ld+json\">[{\"@type\": \"MusicEvent\", \"name\": \"A12a\"}, {\"@type\": \"Event\", \"name\": \"A12b\"}, {\"@type\": \"Festival\", \"name\": \"A12c\"}, {\"@type\": \"WebPage\", \"name\": \"A12page\"}]</script>",
+   "expectNames": [
+    "A12a",
+    "A12b",
+    "A12c"
+   ]
+  },
+  {
+   "id": "LD-A13",
+   "group": "A",
+   "name": "substring asymmetry pinned",
+   "html": "<script type=\"application/ld+json\">[{\"@type\": \"https://schema.org/MusicEvent\", \"name\": \"A13url\"}, {\"@type\": \"SportsEvent\", \"name\": \"A13sports\"}, {\"@type\": \"EventVenue\", \"name\": \"A13venue\"}, {\"@type\": \"https://schema.org/Festival\", \"name\": \"A13urlfest\"}, {\"@type\": \"MusicFestival\", \"name\": \"A13musicfest\"}, {\"@type\": \"Festivals\", \"name\": \"A13fests\"}, {\"@type\": \"musicevent\", \"name\": \"A13lower\"}]</script>",
+   "expectNames": [
+    "A13url",
+    "A13sports",
+    "A13venue"
+   ],
+   "note": "Event substring vs Festival exact-match; fixing is a visible decision"
+  },
+  {
+   "id": "LD-A14",
+   "group": "A",
+   "name": "subEvent not expanded",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"Festival\", \"name\": \"A14\", \"subEvent\": [{\"@type\": \"MusicEvent\", \"name\": \"A14sub\"}]}</script>",
+   "expectNames": [
+    "A14"
+   ]
+  },
+  {
+   "id": "LD-A15",
+   "group": "A",
+   "name": "duplicate type attr, second is ld+json",
+   "html": "<script type=\"text/plain\" type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"A15\"}</script>",
+   "expectNames": [
+    "A15"
+   ],
+   "note": "parser more permissive than DOM here"
+  },
+  {
+   "id": "LD-A16",
+   "group": "A",
+   "name": "empty array (shape-valid empty)",
+   "html": "<script type=\"application/ld+json\">[]</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-A17",
+   "group": "A",
+   "name": "graph non-object members dropped",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": [null, \"x\", 42, {\"@type\": \"MusicEvent\", \"name\": \"A17\"}]}</script>",
+   "expectNames": [
+    "A17"
+   ]
+  },
+  {
+   "id": "LD-A18",
+   "group": "A",
+   "name": "empty @graph",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": []}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-A19",
+   "group": "A",
+   "name": "non-LD script never parses",
+   "html": "<script type=\"text/plain\">{\"@type\": \"MusicEvent\", \"name\": \"A19\"}</script>",
+   "expectNames": [],
+   "note": "negative guard for any future loosening"
+  },
+  {
+   "id": "LD-B01",
+   "group": "B",
+   "name": "single-quoted type",
+   "html": "<script type='application/ld+json'>{\"@type\": \"MusicEvent\", \"name\": \"B01\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B02",
+   "group": "B",
+   "name": "unquoted type",
+   "html": "<script type=application/ld+json>{\"@type\": \"MusicEvent\", \"name\": \"B02\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B03",
+   "group": "B",
+   "name": "spaces around =",
+   "html": "<script type = \"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"B03\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B04",
+   "group": "B",
+   "name": "uppercase tag",
+   "html": "<SCRIPT type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"B04\"}</SCRIPT>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B05",
+   "group": "B",
+   "name": "uppercase MIME value",
+   "html": "<script type=\"APPLICATION/LD+JSON\">{\"@type\": \"MusicEvent\", \"name\": \"B05\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B06",
+   "group": "B",
+   "name": "closing tag with space",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"B06\"}</script >",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B07",
+   "group": "B",
+   "name": "uppercase closing tag",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"B07\"}</SCRIPT>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B08",
+   "group": "B",
+   "name": "charset parameter",
+   "html": "<script type=\"application/ld+json; charset=utf-8\">{\"@type\": \"MusicEvent\", \"name\": \"B08\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B09",
+   "group": "B",
+   "name": "> inside earlier quoted attr",
+   "html": "<script data-x=\"a>b\" type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"B09\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-B10",
+   "group": "B",
+   "name": "trailing space in type value",
+   "html": "<script type=\"application/ld+json \">{\"@type\": \"MusicEvent\", \"name\": \"B10\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C01",
+   "group": "C",
+   "name": "ItemList direct",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"ItemList\", \"itemListElement\": [{\"@type\": \"MusicEvent\", \"name\": \"C01\"}]}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C02",
+   "group": "C",
+   "name": "ItemList ListItem wrappers",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"ItemList\", \"itemListElement\": [{\"@type\": \"ListItem\", \"item\": {\"@type\": \"MusicEvent\", \"name\": \"C02\"}}]}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C03",
+   "group": "C",
+   "name": "ItemList inside @graph",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": [{\"@type\": \"ItemList\", \"itemListElement\": [{\"@type\": \"MusicEvent\", \"name\": \"C03\"}]}]}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C04",
+   "group": "C",
+   "name": "nested @graph",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": [{\"@graph\": [{\"@type\": \"MusicEvent\", \"name\": \"C04\"}]}]}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C05",
+   "group": "C",
+   "name": "array @type",
+   "html": "<script type=\"application/ld+json\">{\"@type\": [\"MusicEvent\", \"Event\"], \"name\": \"C05\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C06",
+   "group": "C",
+   "name": "mainEntity event",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"WebPage\", \"mainEntity\": {\"@type\": \"MusicEvent\", \"name\": \"C06\"}}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C07",
+   "group": "C",
+   "name": "@graph non-array",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": {\"@type\": \"MusicEvent\", \"name\": \"C07\"}}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C08",
+   "group": "C",
+   "name": "nested array",
+   "html": "<script type=\"application/ld+json\">[[{\"@type\": \"MusicEvent\", \"name\": \"C08\"}]]</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C09",
+   "group": "C",
+   "name": "graph member is array",
+   "html": "<script type=\"application/ld+json\">{\"@graph\": [[{\"@type\": \"MusicEvent\", \"name\": \"C09\"}]]}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-C10",
+   "group": "C",
+   "name": "ItemList of Festivals (finder drift)",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"ItemList\", \"itemListElement\": [{\"@type\": \"Festival\", \"name\": \"C10 Festival\"}]}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D01",
+   "group": "D",
+   "name": "trailing comma",
+   "html": "<script type=\"application/ld+json\">{\"@type\":\"MusicEvent\",\"name\":\"D01\",}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D02",
+   "group": "D",
+   "name": "BOM prefix",
+   "html": "<script type=\"application/ld+json\">\ufeff{\"@type\": \"MusicEvent\", \"name\": \"D02\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D03",
+   "group": "D",
+   "name": "two objects without array",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"D03a\"}{\"@type\": \"MusicEvent\", \"name\": \"D03b\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D04",
+   "group": "D",
+   "name": "empty block",
+   "html": "<script type=\"application/ld+json\"></script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D05",
+   "group": "D",
+   "name": "entity-encoded JSON",
+   "html": "<script type=\"application/ld+json\">{&quot;@type&quot;: &quot;MusicEvent&quot;, &quot;name&quot;: &quot;D05&quot;}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D06",
+   "group": "D",
+   "name": "comment-wrapped",
+   "html": "<script type=\"application/ld+json\"><!--{\"@type\": \"MusicEvent\", \"name\": \"D06\"}--></script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D07",
+   "group": "D",
+   "name": "CDATA-wrapped",
+   "html": "<script type=\"application/ld+json\"><![CDATA[{\"@type\": \"MusicEvent\", \"name\": \"D07\"}]]></script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D08",
+   "group": "D",
+   "name": "unescaped </script> in string",
+   "html": "<script type=\"application/ld+json\">{\"@type\":\"MusicEvent\",\"name\":\"D08</script>tail\"}</script>",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D09",
+   "group": "D",
+   "name": "truncated block, no closing tag",
+   "html": "<script type=\"application/ld+json\">{\"@type\": \"MusicEvent\", \"name\": \"D09\"}",
+   "expectNames": []
+  },
+  {
+   "id": "LD-D10",
+   "group": "D",
+   "name": "malformed only, festival word in chrome",
+   "html": "<html>festival<script type=\"application/ld+json\">{\"@type\":\"Festival\",}</script></html>",
+   "expectNames": []
+  }
+ ]
+}

@@ -1,0 +1,4578 @@
+// Encore — hosted frontend (Cloudflare Pages + Vite).
+// Copied from the original client/src/App.tsx at the recorded freeze point.
+// Adaptations ONLY: @hatch/space-sdk/fields macro + server Actions type
+// import removed, the two {...FIELDS.*} spreads replaced with explicit
+// input props, and ./api now resolves to the hosting shim (src/api.ts).
+// Everything else is byte-identical to the frozen copy — re-diff before
+// deploy, the artifact source is live and keeps moving.
+
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+CalendarDays,
+ChevronDown,
+ChevronLeft,
+ChevronRight,
+Disc3,
+ExternalLink,
+Heart,
+Home,
+Library,
+ListMusic,
+MapPin,
+Navigation,
+Pause,
+Play,
+RefreshCw,
+Search,
+Shuffle,
+SkipBack,
+SkipForward,
+SlidersHorizontal,
+Ticket,
+Video,
+X,
+} from "lucide-react";
+import { api, sourceDisclosureLines, type ApiResponse } from "./api";
+import { ENCORE_BUILD } from "./build-id.generated";
+import { isPlaceholderVenue, mapsLinks } from "./encore-maps";
+import { marketplaceTicketSearch } from "./encore-marketplace.js";
+import { fmtAsOf } from "./encore-asof.js";
+import {
+  distanceBadge, radiusClause, radiusCountLine, radiusSentence,
+} from "./encore-radius-copy.js";
+import {
+  artistMatchTier,
+  effectiveArtistQuery,
+  normalizeSearchText,
+  rankArtistMatches,
+} from "../lib/artist-search.js";
+import {
+  emptySearchCopy,
+  normalizeSearchBounds,
+  searchCountLine,
+  searchCoverageNote,
+} from "../lib/search-bounds.js";
+import {
+  anyProviderOn,
+  emptyOutcome,
+  isProviderSource,
+  killedProviders,
+  normalizeProviders,
+  providerCopy,
+  sourceAllowed,
+  sourceLabel,
+  type ProviderFlags,
+} from "./provider-copy.js";
+import {
+  placeholderDisclosure,
+  SKELETON_CARDS,
+  SKELETON_LINE_CLASSES,
+} from "./encore-loading-state.js";
+import {
+  createSavedMatcher,
+  listSaved as listSavedLocal,
+  savedStatus,
+  subscribeSaved,
+  toggleSaved as toggleSavedLocal,
+} from "./encore-saved-local.js";
+import {
+  nextReserveAnnouncement,
+  reserveDisclosure,
+  type ReserveAnnounceState,
+} from "./encore-reserve-disclosure.js";
+import { emptyStateCopy, headerCount, viaSourcesFromEvents } from "./header-count.js";
+import {
+  claimDisplayedArtists,
+  samplerPrefetchAllowed,
+  SAMPLER_PREFETCH_LIMIT,
+} from "./encore-prefetch.js";
+
+type ConcertEvent = ApiResponse<typeof api, "getEvents">["events"][number];
+type VideoItem = ApiResponse<typeof api, "getVlogs">["videos"][number];
+type AudioItem = ApiResponse<typeof api, "getArtistAudio">["tracks"][number];
+type ArtistInfo = NonNullable<ApiResponse<typeof api, "getArtistAudio">["info"]>;
+type Place = NonNullable<ApiResponse<typeof api, "geocode">["place"]>;
+type LineupResult = ApiResponse<typeof api, "getLineupAudio">["results"][number];
+
+// One unified track shape for every source. Playback is native: direct
+// <audio> for iTunes/Deezer previews, official SoundCloud/Bandcamp embeds
+// for full tracks. YouTube embeds are dead in this webview (error 153,
+// opaque origin) and are not used for track playback at all.
+interface Track {
+  key: string;
+  providerId: string | null;
+  title: string;
+  artist: string;
+  billingIndex: number;
+  album: string | null;
+  artwork: string | null;
+  durationSec: number | null;
+  source: string;
+  kind: "preview" | "full";
+  audioUrl: string | null;
+  altAudioUrl: string | null;
+  altSource: string | null;
+  embedUrl: string | null;
+  pageUrl: string;
+}
+
+function toTrack(a: AudioItem, artist: string, billingIndex: number): Track {
+  return {
+    key: `${artist}:${a.id}`,
+    providerId: canonicalProviderId(a.source, a.id),
+    title: a.title,
+    artist,
+    billingIndex,
+    album: a.album,
+    artwork: a.artwork,
+    durationSec: a.durationSec,
+    source: a.source,
+    kind: a.kind,
+    audioUrl: a.audioUrl,
+    altAudioUrl: a.altAudioUrl,
+    altSource: a.altSource,
+    embedUrl: a.embedUrl,
+    pageUrl: a.pageUrl,
+  };
+}
+
+// A URL is playable only if it parses as https. http is dead by
+// construction: on the https site it is mixed content the browser
+// blocks, and every real producer (iTunes/Deezer previews, official
+// embeds) already emits https. data:/blob:/javascript: never parse
+// as https and are dead too.
+function validHttpsUrl(u: string | null): string | null {
+  if (!u?.trim()) return null;
+  try {
+    const url = new URL(u.trim());
+    if (url.protocol !== "https:" || !url.hostname) return null;
+    if (url.username || url.password) return null; // no credentialed URLs
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// Official embeds only — exact host + player path, matching the two
+// producers. A YouTube embed, a soundcloud.com track page, an
+// artist.bandcamp.com album page, or any lookalike/subdomain host can
+// never mount in the dock iframe. Source/kind must agree with the host
+// so dock height and labels (keyed on source) cannot lie.
+function validEmbedUrl(t: Track): string | null {
+  if (t.kind !== "full") return null;
+  const href = validHttpsUrl(t.embedUrl);
+  if (!href) return null;
+  const url = new URL(href);
+  if (url.port) return null; // default https port only
+  if (isProviderSource(t.source, "soundcloud"))
+    return url.hostname === "w.soundcloud.com" &&
+      (url.pathname === "/player/" || url.pathname === "/player")
+      ? href
+      : null;
+  if (isProviderSource(t.source, "bandcamp"))
+    return url.hostname === "bandcamp.com" && url.pathname.startsWith("/EmbeddedPlayer/")
+      ? href
+      : null;
+  return null;
+}
+
+// Returns a playable track or null (dead). Precedence: valid embed
+// (full track) > valid primary audio > alt-only promoted to primary.
+// An invalid embed does not kill the track if native audio is valid,
+// and vice versa. The losing mode's URLs are cleared so no downstream
+// code can pick the wrong one.
+export function normalizePlayable(
+  t: Track,
+  providers?: ProviderFlags | null,
+): Track | null {
+  // Stage A kill filter: whenever capability is known, a stream whose
+  // provider is disabled never plays — primary, embed, or alt (an
+  // enabled alt is promoted below when the primary is killed).
+  const embedUrl = sourceAllowed(t.source, providers) ? validEmbedUrl(t) : null;
+  if (embedUrl)
+    return { ...t, embedUrl, audioUrl: null, altAudioUrl: null, altSource: null };
+  const audioUrl = sourceAllowed(t.source, providers) ? validHttpsUrl(t.audioUrl) : null;
+  const altAudioUrl = sourceAllowed(t.altSource, providers)
+    ? validHttpsUrl(t.altAudioUrl)
+    : null;
+  if (audioUrl) {
+    const alt = altAudioUrl && altAudioUrl !== audioUrl ? altAudioUrl : null;
+    return {
+      ...t,
+      embedUrl: null,
+      audioUrl,
+      altAudioUrl: alt,
+      altSource: alt ? t.altSource : null,
+    };
+  }
+  if (altAudioUrl)
+    return {
+      ...t,
+      embedUrl: null,
+      audioUrl: altAudioUrl,
+      source: t.altSource ?? t.source,
+      altAudioUrl: null,
+      altSource: null,
+    };
+  return null;
+}
+
+export const playableTracks = (
+  tracks: Track[],
+  providers?: ProviderFlags | null,
+): Track[] =>
+  tracks
+    .map((t) => normalizePlayable(t, providers))
+    .filter((t): t is Track => t !== null);
+
+// Per-track sourceLabel lives in provider-copy.js (sole provider naming).
+
+function fmtDuration(sec: number | null): string {
+  if (!sec) return "";
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+interface NowPlaying {
+  event: ConcertEvent;
+  tracks: Track[];
+  index: number;
+  label: string;
+  playing: boolean;
+}
+
+const DEFAULT_PLACE: Place = {
+  city: "Phoenix",
+  state: "AZ",
+  label: "Phoenix, AZ",
+  lat: 33.45,
+  lng: -112.07,
+};
+
+const QUICK_CITIES = [
+  "Phoenix, AZ",
+  "Chicago, IL",
+  "Austin, TX",
+  "Los Angeles, CA",
+  "New York, NY",
+  "Nashville, TN",
+  "Denver, CO",
+  "Seattle, WA",
+];
+
+const GRADIENTS: Array<[string, string]> = [
+  ["#5038a0", "#8d67ab"],
+  ["#e13300", "#f59b23"],
+  ["#148a08", "#1db954"],
+  ["#0d73ec", "#509bf5"],
+  ["#bc5900", "#e8115b"],
+  ["#777777", "#b3b3b3"],
+  ["#7358ff", "#a5678e"],
+  ["#006450", "#27856a"],
+  ["#8400e7", "#e13300"],
+  ["#1e3264", "#2d46b9"],
+];
+
+// Nullable locality display (zz-maps-fix-1805 §5.4): venue/city/state
+// may be null; omit missing segments, never substitute the searched
+// place, never render a placeholder sentinel or dangling separator.
+function venueLabel(event: { venue?: string | null }): string {
+  return isPlaceholderVenue(event.venue) ? "Venue to be announced" : event.venue!.trim();
+}
+function placeLabel(event: {
+  venue?: string | null; city?: string | null; state?: string | null;
+}): string {
+  const city = typeof event.city === "string" && !isPlaceholderVenue(event.city)
+    ? event.city.trim() : null;
+  const state = typeof event.state === "string" && /^[A-Za-z]{2}$/.test(event.state.trim())
+    ? event.state.trim().toUpperCase() : null;
+  const locality = city ? (state ? `${city}, ${state}` : city) : null;
+  return locality ? `${venueLabel(event)} · ${locality}` : venueLabel(event);
+}
+
+function hashStr(s: string): number {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+function gradientFor(name: string): string {
+  const pair = GRADIENTS[hashStr(name) % GRADIENTS.length] ?? GRADIENTS[0];
+  return `linear-gradient(135deg, ${pair?.[0]}, ${pair?.[1]})`;
+}
+
+// Poster fallback: gradient + disc + name. Never initials, never a
+// broken-image glyph.
+function PosterFallback({ name, small }: { name: string; small?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      style={{ background: gradientFor(name) }}
+      className="flex h-full w-full flex-col items-center justify-center gap-1 p-2 text-center text-white/95"
+    >
+      <Disc3 size={small ? 16 : 34} className="shrink-0 opacity-90" />
+      {!small && (
+        <span className="line-clamp-3 text-sm leading-tight font-extrabold break-words">
+          {name}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function fmtDate(iso: string): string {
+  const [y = 1970, m = 1, d = 1] = iso.split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  const opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
+  if (y !== new Date().getFullYear()) opts.year = "numeric";
+  return date.toLocaleDateString("en-US", opts);
+}
+
+function fmtTime(t: string | null): string | null {
+  if (!t) return null;
+  const [h = 0, min = 0] = t.split(":").map(Number);
+  const suffix = h >= 12 ? "PM" : "AM";
+  const hour = h % 12 === 0 ? 12 : h % 12;
+  return `${hour}:${String(min).padStart(2, "0")} ${suffix}`;
+}
+
+function isoOf(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+type DatePreset = "all" | "tonight" | "weekend" | "week" | "month" | "custom";
+
+function presetRange(preset: DatePreset): { start: string | null; end: string | null } {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (preset === "all" || preset === "custom") return { start: null, end: null };
+  if (preset === "tonight") return { start: isoOf(today), end: isoOf(today) };
+  if (preset === "week") {
+    const end = new Date(today);
+    end.setDate(end.getDate() + 7);
+    return { start: isoOf(today), end: isoOf(end) };
+  }
+  if (preset === "month") {
+    const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    return { start: isoOf(today), end: isoOf(end) };
+  }
+  const dow = today.getDay();
+  const sat = new Date(today);
+  if (dow === 0) sat.setDate(sat.getDate() - 1);
+  else if (dow !== 6) sat.setDate(sat.getDate() + (6 - dow));
+  const sun = new Date(sat);
+  sun.setDate(sun.getDate() + 1);
+  return { start: isoOf(dow === 0 || dow === 6 ? today : sat), end: isoOf(sun) };
+}
+
+// Snake round-robin Lineup Mix: billing order, then reverse, then billing.
+// Quota 3 per artist up to 12 artists, 2 for 13-18. Cross-artist dedupe
+// is by recording identity only (canonical provider id or exact stream
+// URL, including alt-stream twins) — never by title/album/duration, so
+// same-title covers by different artists both stay. Within one artist,
+// variant suffixes (remix/acoustic/radio edit/…) collapse to one slot.
+// Preview tracks only in the mix (uniform 30s taste per artist); full
+// SoundCloud/Bandcamp tracks live in each artist's own section.
+function canonicalProviderId(source: string, id: string): string | null {
+  const prefixed = /^(itunes|deezer):(\d+)$/.exec(id);
+  if (prefixed) return `${prefixed[1]}:${prefixed[2]}`;
+  if (/^\d+$/.test(id) && isProviderSource(source, "itunes")) return `itunes:${id}`;
+  return null; // title-fallback ids, soundcloud/bandcamp, anything else
+}
+
+function variantBaseTitle(title: string): string | null {
+  let base = title;
+  for (let pass = 0; pass < 8; pass++) {
+    const stripped = base
+      .replace(/\((feat\.?|featuring|with)[^)]*\)/gi, "")
+      .replace(/\[(feat\.?|featuring|with)[^\]]*\]/gi, "")
+      .replace(/\s+(feat\.?|featuring)\s+.+$/i, "")
+      .replace(
+        /\s*[\(\[][^()\[\]]*\b(?:remix|radio edit|edit|acoustic|vip|extended|instrumental)\b[^()\[\]]*[\)\]]\s*$/i,
+        "",
+      )
+      .replace(
+        /\s+-\s+[^-]*\b(?:remix|radio edit|edit|acoustic|vip|extended|instrumental)\b[^-]*$/i,
+        "",
+      )
+      .trim();
+    if (stripped === base) break;
+    base = stripped;
+  }
+  const normalized = normSearch(base);
+  return normalized === "" ? null : normalized;
+}
+
+// Unknown, not absent: deadline timeout, or zero tracks with a
+// failed/unavailable leg. Never label these "no previews".
+const isUnknownResult = (r: LineupResult) =>
+  r.status === "timeout" ||
+  (r.tracks.length === 0 && (r.sourcesUnavailable?.length ?? 0) > 0);
+
+function buildLineupMix(results: LineupResult[]): Track[] {
+  const quota = results.length <= 12 ? 3 : 2;
+  const mix: Track[] = [];
+  const pools = results.map((r, i) =>
+    playableTracks(
+      r.tracks.filter((t) => t.kind === "preview").map((t) => toTrack(t, r.artist, i)),
+      r.providers,
+    ),
+  );
+  const seenProviderIds = new Set<string>(); // cross-artist identity
+  const seenUrls        = new Set<string>(); // cross-artist identity
+  const seenWithin      = new Set<string>(); // `${billingIndex}|${base}`
+
+  const isDuplicate = (t: Track): boolean => {
+    if (t.providerId && seenProviderIds.has(t.providerId)) return true;
+    for (const u of [t.audioUrl, t.altAudioUrl])
+      if (u && seenUrls.has(u)) return true;
+    const base = variantBaseTitle(t.title);
+    return base !== null && seenWithin.has(`${t.billingIndex}|${base}`);
+  };
+
+  const takeFrom = (i: number): boolean => {
+    const pool = pools[i] ?? [];
+    const candidate = pool.find((t) => !isDuplicate(t));
+    if (!candidate) return false;
+    if (candidate.providerId) seenProviderIds.add(candidate.providerId);
+    for (const u of [candidate.audioUrl, candidate.altAudioUrl])
+      if (u) seenUrls.add(u);
+    const base = variantBaseTitle(candidate.title);
+    if (base !== null) seenWithin.add(`${i}|${base}`);
+    mix.push(candidate);
+    return true;
+  };
+  for (let round = 0; round < quota; round++) {
+    const order =
+      round % 2 === 0
+        ? results.map((_, i) => i)
+        : results.map((_, i) => results.length - 1 - i);
+    for (const i of order) {
+      const taken = mix.filter((t) => t.billingIndex === i).length;
+      if (taken > round) continue;
+      takeFrom(i);
+    }
+  }
+  // Backfill: preview-less / collab-deduped artists leave slots —
+  // fill toward the full quota from artists with more previews.
+  const target = quota * results.length;
+  let progressed = true;
+  while (mix.length < target && progressed) {
+    progressed = false;
+    for (let i = 0; i < results.length && mix.length < target; i++) {
+      if (takeFrom(i)) progressed = true;
+    }
+  }
+  return mix;
+}
+
+// Lineup order is day-grouped, so first-18 truncation biases to day 1.
+// Sample 18 evenly across the whole bill instead.
+function sampleMixArtists(artists: string[]): string[] {
+  if (artists.length <= 18) return artists;
+  const out: string[] = [];
+  for (let i = 0; i < 18; i++) {
+    const a = artists[Math.round((i * (artists.length - 1)) / 17)];
+    if (a && !out.includes(a)) out.push(a);
+  }
+  return out;
+}
+
+function fmtPrice(n: number): string {
+  return Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`;
+}
+
+function priceLabel(
+  e: ConcertEvent,
+  opts: { ignoreSoldOut?: boolean } = {},
+): string | null {
+  // Unknown seller renders as unknown — never attributed to the listing
+  // source (B2). "before fees" rides adjacent to every figure (B3).
+  const pricePart =
+    e.price === null || e.price === 0
+      ? null
+      : `${e.priceFrom ? "from " : ""}${fmtPrice(e.price)} · ${
+          e.priceSource === "Vivid Seats" ? "resale · " : ""
+        }${e.priceSource ?? "seller not listed"} · before fees`;
+  if (e.soldOut && !opts.ignoreSoldOut) {
+    const soldOutPart = e.soldOutSource
+      ? `Sold out on ${e.soldOutSource}`
+      : "Sold out";
+    // Sold-out never suppresses a known (e.g. resale) price (B4/T4/T7).
+    return pricePart ? `${soldOutPart} · ${pricePart}` : soldOutPart;
+  }
+  return pricePart;
+}
+
+// Identical rules to the server norm by construction: one shared
+// implementation (lib/artist-search.js), never a copy that can drift.
+function normSearch(s: string): string {
+  return normalizeSearchText(s);
+}
+
+function shuffled<T>(list: T[], seed: number): T[] {
+  const out = [...list];
+  let s = seed || 1;
+  const rand = () => {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return s / 2147483648;
+  };
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    const tmp = out[i] as T;
+    out[i] = out[j] as T;
+    out[j] = tmp;
+  }
+  return out;
+}
+
+function withPrice(
+  e: ConcertEvent,
+  priceMap: Record<string, { price: number; url: string }>,
+): ConcertEvent {
+  const hit = priceMap[e.id];
+  return hit && e.price === null
+    ? { ...e, price: hit.price, priceSource: "Vivid Seats", priceUrl: hit.url, priceFrom: true }
+    : e;
+}
+
+type AnnouncePoliteness = "polite" | "assertive";
+
+// Single write path for the app-root announcer pair (see the pair at the
+// App root). Clear-then-set after a frame + ~60ms so an identical repeat
+// is a real DOM change that re-announces; the idempotency key drops
+// StrictMode double-effects and re-renders; a per-channel sequence guard
+// cancels a pending write when a newer message targets the same channel.
+// Region text is never timed-cleared and announcing never moves focus.
+// textContent only — track titles in messages are untrusted data.
+const announcedKeys = new Set<string>();
+const announceSeq: Record<AnnouncePoliteness, number> = {
+  polite: 0,
+  assertive: 0,
+};
+const announcePending: Record<
+  AnnouncePoliteness,
+  { raf: number; timer: ReturnType<typeof setTimeout> | null }
+> = {
+  polite: { raf: 0, timer: null },
+  assertive: { raf: 0, timer: null },
+};
+
+function announce(
+  text: string,
+  politeness: AnnouncePoliteness,
+  key: string,
+): void {
+  if (typeof document === "undefined") return;
+  const region = document.getElementById(
+    politeness === "assertive" ? "announce-assertive" : "announce-polite",
+  );
+  // Key is consumed only if the region exists, so a later retry can speak.
+  if (!region) return;
+  if (announcedKeys.has(key)) return;
+  announcedKeys.add(key);
+
+  const pending = announcePending[politeness];
+  cancelAnimationFrame(pending.raf);
+  if (pending.timer !== null) clearTimeout(pending.timer);
+  const seq = ++announceSeq[politeness];
+
+  region.textContent = "";
+  pending.raf = requestAnimationFrame(() => {
+    if (announceSeq[politeness] !== seq) return;
+    pending.timer = setTimeout(() => {
+      if (announceSeq[politeness] !== seq) return;
+      pending.timer = null;
+      region.textContent = text;
+    }, 60);
+  });
+}
+
+export function App() {
+  const queryClient = useQueryClient();
+  const [place, setPlace] = useState<Place>(DEFAULT_PLACE);
+  const [placeNote, setPlaceNote] = useState<string>(
+    "Showing Phoenix, AZ. Tap the location pill to use your location or search a city.",
+  );
+  const [view, setView] = useState<"home" | "saved">("home");
+  const [openEvent, setOpenEvent] = useState<ConcertEvent | null>(null);
+  const [datePreset, setDatePreset] = useState<DatePreset>("all");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [maxPrice, setMaxPrice] = useState<number | null>(null);
+  const [artistInput, setArtistInput] = useState("");
+  const [artistQuery, setArtistQuery] = useState("");
+  const [sort, setSort] = useState<"date" | "price">("date");
+  const [festivalsOnly, setFestivalsOnly] = useState(false);
+  const [includeNoPrice, setIncludeNoPrice] = useState(false);
+  const [refreshGen, setRefreshGen] = useState(0);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sourceDetailsOpen, setSourceDetailsOpen] = useState(false);
+  const filterSheetRef = useRef<HTMLDivElement>(null);
+  // P0-4 (zz-design-verify-2110): filters are a fixed overlay sheet, not
+  // an inline panel — opening them must never push first art down
+  // (measured 140 -> 584 inline). Escape closes the sheet. P0-3 pass:
+  // focus moves into the sheet on open, Tab is trapped inside it, and
+  // focus returns to the chip that opened it on close (measured before:
+  // focus never entered, Tab escaped to the page, no restore).
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const returnTo =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = () =>
+      filterSheetRef.current
+        ? [...filterSheetRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), a[href]',
+          )]
+        : [];
+    const t = setTimeout(() => focusables()[0]?.focus(), 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersOpen(false);
+      if (e.key !== "Tab") return;
+      const els = focusables();
+      if (els.length === 0) return;
+      const first = els[0];
+      const last = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("keydown", onKey);
+      returnTo?.focus();
+    };
+  }, [filtersOpen]);
+  // P0-1 fold: no search field on mobile home at rest; the bottom-nav
+  // Search tab opens the search view (this flag) with the one input.
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const onChange = () => setIsMobile(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  const [locationOpen, setLocationOpen] = useState(false);
+  const [locationInput, setLocationInput] = useState("");
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [locationCandidates, setLocationCandidates] = useState<Place[]>([]);
+  const [nowPlaying, setNowPlaying] = useState<NowPlaying | null>(null);
+  const [showTapToPlay, setShowTapToPlay] = useState(false);
+  const [progress, setProgress] = useState<{ current: number; duration: number }>({
+    current: 0,
+    duration: 0,
+  });
+  const [playerNote, setPlayerNote] = useState<string | null>(null);
+  // Announcer routing (parity step): every playerNote speaks politely via
+  // the persistent app-root pair, so a note set in the same commit that
+  // first mounts the dock still announces, and stop/new-queue clears
+  // (setPlayerNote(null)) neither speak nor delete a queued utterance.
+  // The episode counter mints a new idempotency key only when the note
+  // actually changes (null -> text, or text -> different text), so
+  // re-renders and StrictMode double-effects reuse the key and stay
+  // silent, while an identical note on a fresh episode speaks again.
+  const playerNoteEpisodeRef = useRef(0);
+  const prevPlayerNoteRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!playerNote) {
+      prevPlayerNoteRef.current = null;
+      return;
+    }
+    if (prevPlayerNoteRef.current !== playerNote) {
+      playerNoteEpisodeRef.current += 1;
+      prevPlayerNoteRef.current = playerNote;
+    }
+    announce(
+      playerNote,
+      "polite",
+      `player-note:${playerNoteEpisodeRef.current}:${playerNote}`,
+    );
+  }, [playerNote]);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(t);
+  }, [toast]);
+  const [cardLoadingId, setCardLoadingId] = useState<string | null>(null);
+  const [dockArtBroken, setDockArtBroken] = useState(false);
+  const skipCountRef = useRef(0);
+  const playGenRef = useRef(0);
+  const cardFetchGenRef = useRef(0);
+  const [priceMap, setPriceMap] = useState<Record<string, { price: number; url: string }>>({});
+  const [pricesLoading, setPricesLoading] = useState(false);
+  const priceAttemptedRef = useRef<Set<string>>(new Set());
+  const [imageMap, setImageMap] = useState<Record<string, string>>({});
+  const imageAttemptedRef = useRef<Set<string>>(new Set());
+  const forceKeysRef = useRef<Set<string>>(new Set());
+  const artistSearchRef = useRef<HTMLInputElement>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const altTriedRef = useRef<Set<string>>(new Set());
+  const [genreMap, setGenreMap] = useState<Record<string, string>>({});
+  const [metaArtMap, setMetaArtMap] = useState<Record<string, string>>({});
+  const metaAttemptedRef = useRef<Set<string>>(new Set());
+  const prefetchAttemptedRef = useRef<Set<string>>(new Set());
+  const nowPlayingRef = useRef<NowPlaying | null>(null);
+  // Stage A capability as last reported by an audio response (null =
+  // unknown: copy names nobody, claims nothing). A flip that disables
+  // the currently-playing track's provider stops playback immediately
+  // and invalidates audio queries, instead of waiting for navigation.
+  const [providersSeen, setProvidersSeen] = useState<ProviderFlags | null>(null);
+  const providersSeenRef = useRef<ProviderFlags | null>(null);
+  function noteProviders(raw: unknown) {
+    const next = normalizeProviders(raw);
+    if (!next) return;
+    const prev = providersSeenRef.current;
+    const changed = !prev || JSON.stringify(prev) !== JSON.stringify(next);
+    providersSeenRef.current = next;
+    if (changed) setProvidersSeen(next);
+    // Kill clearing: provider-derived card metadata must not outlive the
+    // provider. Genre/artwork come from the preview providers; imageMap
+    // may hold artwork-leg entries mixed with Wikipedia photos, so it
+    // clears whole on an iTunes kill and refetches (Wikipedia leg still
+    // allowed all-off). Attempted-sets clear too, or a later re-enable
+    // could never refetch.
+    const killed = killedProviders(prev, next);
+    if (killed.includes("itunes") || killed.includes("deezer")) {
+      setGenreMap({});
+      setMetaArtMap({});
+      metaAttemptedRef.current.clear();
+    }
+    if (killed.includes("itunes")) {
+      setImageMap({});
+      imageAttemptedRef.current.clear();
+    }
+    const np = nowPlayingRef.current;
+    const current = np?.tracks[np.index];
+    if (current && !sourceAllowed(current.source, next)) {
+      audioRef.current?.pause();
+      audioRef.current?.removeAttribute("src");
+      setNowPlaying(null);
+      setPlayerNote(null);
+    }
+    if (prev && changed) {
+      // Capability flip: audio queries invalidate below, so the sampler
+      // prefetch attempted-set must clear too or a re-enable could never
+      // re-warm the displayed window (tap would still fetch on demand).
+      prefetchAttemptedRef.current.clear();
+      void queryClient.invalidateQueries({ queryKey: ["audio"] });
+      void queryClient.invalidateQueries({ queryKey: ["lineup-audio"] });
+    }
+  }
+  // Search-bounds slice 1 (§4): one predicate both sides. The effective
+  // (normalized, >=2 chars) query drives the request, query key, local
+  // re-filter, filters-active, and empty-state choice; raw input drives
+  // only the text field and the too-short hint. Sub-threshold typing
+  // therefore never refetches and never empties the browse list.
+  const effectiveQuery = effectiveArtistQuery(artistQuery);
+  const queryApplied = effectiveQuery !== "";
+  const showSearchHint =
+    artistInput.trim() !== "" && effectiveArtistQuery(artistInput) === "";
+  const [visibleCount, setVisibleCount] = useState(36);
+  useEffect(() => {
+    setVisibleCount(36);
+  }, [place.label, datePreset, maxPrice, effectiveQuery, festivalsOnly]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setArtistQuery(artistInput.trim()), 300);
+    return () => clearTimeout(t);
+  }, [artistInput]);
+
+  // No geolocation on load — the prompt only ever fires from the explicit
+  // "Use my location" button in the location sheet.
+
+  const range = useMemo(() => {
+    if (datePreset === "custom") return { start: customStart || null, end: customEnd || null };
+    return presetRange(datePreset);
+  }, [datePreset, customStart, customEnd]);
+
+  const eventsKey = ["events", place.city, place.state, place.lat, place.lng, range.start, range.end, effectiveQuery] as const;
+
+  const eventsQuery = useQuery({
+    queryKey: eventsKey,
+    queryFn: () => {
+      const keyStr = JSON.stringify(eventsKey);
+      const force = forceKeysRef.current.has(keyStr);
+      if (force) forceKeysRef.current.delete(keyStr);
+      return api.getEvents({
+        city: place.city,
+        state: place.state,
+        startDate: range.start,
+        endDate: range.end,
+        artistQuery: effectiveQuery,
+        forceRefresh: force,
+        // Public place centroid (2dp, minted by geocode/reverse/
+        // DEFAULT_PLACE) — never the user's cell, which goes only
+        // to reverseGeocode. Shim gate omits anything finer.
+        lat: place.lat,
+        lng: place.lng,
+        coordSource: "centroid",
+      });
+    },
+    staleTime: 5 * 60_000,
+    placeholderData: keepPreviousData,
+    retry: 1,
+  });
+
+  // Saved Shows live only on this device (localStorage) — no server
+  // rows, no cross-user visibility, nothing leaves the browser. The
+  // shared store (encore-saved-local) owns the canonical encore:saved
+  // key, legacy merge, parse-failure quarantine, fresh-read toggle,
+  // and cross-tab sync; App must not keep a parallel inline copy
+  // (zz-loading-states-1730.md §3).
+  const [savedEvents, setSavedEvents] = useState<ConcertEvent[]>(
+    () => listSavedLocal().events as ConcertEvent[],
+  );
+  const [savedQuarantined, setSavedQuarantined] = useState(
+    () => savedStatus().quarantined,
+  );
+  useEffect(
+    () =>
+      subscribeSaved(() => {
+        setSavedEvents(listSavedLocal().events as ConcertEvent[]);
+        setSavedQuarantined(savedStatus().quarantined);
+      }),
+    [],
+  );
+  const isSavedEvent = useMemo(
+    () => createSavedMatcher(savedEvents),
+    [savedEvents],
+  );
+  const toggleSaved = {
+    mutate: (event: ConcertEvent) => {
+      const result = toggleSavedLocal({ event });
+      setSavedEvents(listSavedLocal().events as ConcertEvent[]);
+      setSavedQuarantined(savedStatus().quarantined);
+      if (result.refused) {
+        announce(
+          typeof result.refused === "string" && result.full
+            ? result.refused
+            : "That show couldn't be saved.",
+          "polite",
+          `saved-refused:${event.id}`,
+        );
+      }
+    },
+  };
+
+  const rawEvents = useMemo(() => eventsQuery.data?.events ?? [], [eventsQuery.data]);
+
+  // Displayed order (filtered/sorted) — defined before the enrichment
+  // effects so photos/meta/sampler-prefetch claim artists the user can
+  // actually see, in the order they see them, never rawEvents order
+  // (zz-prefetch-expiry-1730.md §2 order mismatch).
+  const events = useMemo(() => {
+    let list = rawEvents.map((e) => withPrice(e, priceMap));
+    if (queryApplied) {
+      // Shared artist-search matcher (lib/artist-search.js): query-side
+      // stylization aliases (churches -> CHVRCHES), search-only. Venue
+      // is a first-class match field ranked below artist matches; the
+      // server already filtered pre-cap, this re-filter applies the
+      // identical predicate/ranking and must not re-sort tier order
+      // away in default date sort (price sort below may reorder).
+      list = rankArtistMatches(list, effectiveQuery);
+    }
+    if (festivalsOnly) list = list.filter((e) => e.isFestival);
+    if (maxPrice !== null) {
+      list = list.filter(
+        (e) => (e.price !== null && e.price <= maxPrice) || (includeNoPrice && e.price === null),
+      );
+    }
+    if (sort === "price") {
+      list = [...list].sort((a, b) => {
+        if (a.price === null && b.price === null) return a.date.localeCompare(b.date);
+        if (a.price === null) return 1;
+        if (b.price === null) return -1;
+        return a.price - b.price;
+      });
+    }
+    return list;
+  }, [rawEvents, priceMap, festivalsOnly, maxPrice, sort, effectiveQuery, queryApplied, includeNoPrice]);
+
+  useEffect(() => {
+    if (rawEvents.length === 0) return;
+    const wantAll = maxPrice !== null || sort === "price";
+    const pending = rawEvents.filter(
+      (e) => !priceAttemptedRef.current.has(`${place.label}|${e.id}`),
+    );
+    const batch = wantAll ? pending.slice(0, 72) : pending.slice(0, 24);
+    if (batch.length === 0) return;
+    let cancelled = false;
+    setPricesLoading(true);
+    (async () => {
+      for (let i = 0; i < batch.length; i += 24) {
+        const slice = batch.slice(i, i + 24);
+        for (const e of slice) priceAttemptedRef.current.add(`${place.label}|${e.id}`);
+        try {
+          const res = await api.enrichPrices({
+            items: slice.map((e) => ({
+              id: e.id,
+              artist: e.artist,
+              date: e.date,
+              city: e.city,
+              state: e.state,
+              venue: e.venue,
+              isFestival: e.isFestival,
+            })),
+          });
+          if (cancelled) return;
+          if (res.prices.length > 0) {
+            setPriceMap((prev) => {
+              const next = { ...prev };
+              for (const p of res.prices) next[p.id] = { price: p.price, url: p.url };
+              return next;
+            });
+          }
+        } catch {
+          // prices are enrichment only; unknown stays unknown
+        }
+      }
+      if (!cancelled) setPricesLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [rawEvents, maxPrice, sort, place.label]);
+
+  // Dynamic, verified artist photos for every visible headliner — checked
+  // server-side, nothing hardcoded. Source art is only a fallback.
+  useEffect(() => {
+    const wanted = claimDisplayedArtists(
+      events.slice(0, visibleCount), imageAttemptedRef.current, visibleCount);
+    if (wanted.length === 0) return;
+    let cancelled = false;
+    api
+      .getArtistImages({ artists: wanted })
+      .then((res) => {
+        if (cancelled || res.images.length === 0) return;
+        setImageMap((prev) => {
+          const next = { ...prev };
+          for (const img of res.images) next[img.artist] = img.image;
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [events, visibleCount, providersSeen]);
+
+  // Prefetch sampler audio for the first displayed cards so a play tap
+  // starts sound synchronously inside the tap gesture (iOS requirement).
+  // Mint-free guardrail (zz-prefetch-expiry-1730.md §§4-5.3): this warms
+  // durable sampler data only — hosting produces no signed preview URLs,
+  // and a future signed provider must resolve at intent/play, never here.
+  // Claimed once per artist in displayed order (no re-run fan-out on list
+  // changes); Save-Data = intent-only at every rank (tap still fetches and
+  // plays); known all-off providers skip the waste entirely.
+  useEffect(() => {
+    if (!samplerPrefetchAllowed(
+      (navigator as { connection?: { saveData?: boolean } }).connection)) return;
+    if (providersSeen && !anyProviderOn(providersSeen)) return;
+    const queue = claimDisplayedArtists(
+      events, prefetchAttemptedRef.current, SAMPLER_PREFETCH_LIMIT);
+    if (queue.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (let i = 0; i < queue.length && !cancelled; i += 3) {
+        await Promise.all(
+          queue.slice(i, i + 3).map((artist) =>
+            queryClient.prefetchQuery({
+              queryKey: ["audio", artist],
+              queryFn: async () => {
+                const res = await api.getArtistAudio({ artist });
+                noteProviders(res.providers);
+                return res;
+              },
+              staleTime: 5 * 60_000,
+            }),
+          ),
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [events, providersSeen, queryClient]);
+
+  // iTunes/Deezer genre + artwork for cards, resolved dynamically.
+  useEffect(() => {
+    // Known all-off: don't refetch metadata the server gates to empty
+    // (unknown still fetches; the server gates). Re-runs on capability
+    // change so a kill-clear above can repopulate after a re-enable.
+    if (providersSeen && !anyProviderOn(providersSeen)) return;
+    // Displayed-order window, claimed once: meta is genre/artwork only
+    // (artist-info leg, never the sampler/audio path), so it mints nothing.
+    const wanted = claimDisplayedArtists(
+      events.slice(0, visibleCount), metaAttemptedRef.current, visibleCount);
+    if (wanted.length === 0) return;
+    let cancelled = false;
+    api
+      .getArtistMeta({ artists: wanted })
+      .then((res) => {
+        if (cancelled) return;
+        setGenreMap((prev) => {
+          const next = { ...prev };
+          for (const m of res.meta) if (m.genre) next[m.artist] = m.genre;
+          return next;
+        });
+        setMetaArtMap((prev) => {
+          const next = { ...prev };
+          for (const m of res.meta) if (m.artwork) next[m.artist] = m.artwork;
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [events, visibleCount, providersSeen]);
+
+  const filtersActive =
+    datePreset !== "all" || maxPrice !== null || queryApplied || festivalsOnly;
+
+  // Partial-coverage disclosure keys on these normalized name lists,
+  // never the aggregate degraded boolean: degraded can be true with
+  // sourcesFailed empty (a source responded partially), and gating
+  // named copy on the boolean would render a blank source name.
+  // Normalization also drops blank/duplicate names from a stale cache.
+  const sourceNames = (v: unknown): string[] =>
+    Array.isArray(v)
+      ? [...new Set(v.filter((n): n is string => typeof n === "string" && n.trim() !== "").map((n) => n.trim()))]
+      : [];
+  // "listings shown via" derives from the post-client-filter rendered
+  // pool (events), never the shim's pre-filter used list: a lane whose
+  // every row was price/festival/artist-filtered out shows nothing
+  // (0100 defect 1). Shim order is only the ordering hint.
+  const shownSources = viaSourcesFromEvents(
+    events, sourceNames(eventsQuery.data?.sourcesUsed));
+  const failedNames = sourceNames(eventsQuery.data?.sourcesFailed);
+  const degradedNames = sourceNames(eventsQuery.data?.sourcesDegraded);
+  // SF-01 all-down: every lane failed and none answered. Keys on
+  // sourceStates, never failedNames.length alone — partial-zero
+  // (1 down, rest answered empty) also has sourcesUsed empty and must
+  // stay SF-02c. Absent sourceStates (stale cache shape) => not
+  // all-down; honest SF-02c copy beats a guessed SF-01 claim.
+  const sourceStates = Array.isArray(eventsQuery.data?.sourceStates)
+    ? eventsQuery.data.sourceStates
+    : [];
+  const allSourcesDown =
+    rawEvents.length === 0 &&
+    sourceStates.length > 0 &&
+    sourceStates.every(
+      (s) => s.state === "down" || s.state === "timeout" || s.state === "unknown",
+    );
+  // Source-coverage disclosure (1622/1645): banner = partial/down/
+  // timeout/unknown lines, footnotes = pure not-covered, checked =
+  // genuinely searched-empty. Copy is shim-owned; raw reason/notes
+  // codes never render here.
+  const disclosure = sourceStates.length > 0
+    ? sourceDisclosureLines(sourceStates, place.city)
+    : {
+        // Stale-cache skew: no sourceStates, so the landed name lists
+        // stay authoritative; wording stays "couldn't check" because
+        // down/timeout/unknown cannot be distinguished from them.
+        banner: [
+          ...(failedNames.length > 0
+            ? [`We couldn't check ${failedNames.join(", ")}, so shows listed only there won't appear.`]
+            : []),
+          ...(degradedNames.length > 0
+            ? [`${degradedNames.join(", ")} returned incomplete listings — some of its shows may be missing.`]
+            : []),
+        ],
+        footnotes: [] as string[],
+        checked: [] as string[],
+        searched: [] as string[],
+        hasBanner: failedNames.length > 0 || degradedNames.length > 0,
+      };
+  // No all-not-covered heading: StubHub has no scope-limit producer
+  // (it searches any city; zero survivors is searched-empty, an empty
+  // grid is down/parse), so all six lanes can never be not-covered.
+  // Scope limits disclose via disclosure.footnotes below; the generic
+  // empty heading stays honest. Re-add only with a StubHub producer.
+  const checkedTime =
+    eventsQuery.dataUpdatedAt > 0 ? fmtAsOf(eventsQuery.dataUpdatedAt) : null;
+  // §6.2 state 3 vs 4: server matches exist (rawEvents, already
+  // query-filtered pre-cap) but client price/festival narrowing emptied
+  // the grid — the filters are blamed, never the artist query.
+  const clientNarrowingActive = festivalsOnly || maxPrice !== null;
+  const filtersEmptiedMatches =
+    queryApplied && rawEvents.length > 0 && clientNarrowingActive;
+  // Search bounds slice 2 (§6.2 qualifiers a/c/d + §6.3): copy lives
+  // in lib/search-bounds.js; absence (rollback) reads all-unknown and
+  // renders tier-1 qualifier e. Qualifier b (sources failed) is owned
+  // by the disclosure banner/footnotes appended below, so it is not
+  // passed here — naming it twice would double-disclose.
+  const searchBounds = normalizeSearchBounds(
+    eventsQuery.data?.searchBounds, { artistQuery: effectiveQuery });
+  const searchWindowLabel =
+    datePreset === "tonight" ? "tonight"
+    : datePreset === "weekend" ? "this weekend"
+    : datePreset === "week" ? "the next 7 days"
+    : datePreset === "month" ? "this month"
+    : datePreset === "custom" && (range.start || range.end)
+      ? `${range.start ? fmtDate(range.start) : "now"}–${range.end ? fmtDate(range.end) : "later"}`
+      : null;
+  const emptySearchSubcopy = emptySearchCopy(searchBounds, {
+    query: artistQuery,
+    city: place.city,
+    windowLabel: searchWindowLabel,
+    radiusMiles: eventsQuery.data?.radiusApplied &&
+        !eventsQuery.data?.radiusPartial
+      ? eventsQuery.data?.radiusMiles : null,
+    formatDate: fmtDate,
+  });
+  const rawSearchCount = searchCountLine(searchBounds, {
+    query: artistQuery, city: place.city });
+  const searchCoverage = searchCoverageNote(searchBounds, {
+    formatDate: fmtDate });
+  // Reserve-visibility disclosure (zz-reserve-ui-spec.md): a
+  // truncated-count frame and, only when provably starved, suburb
+  // and/or Dice sentences (Dice per zz-coverage-persource-spec.md §5
+  // credited-count gate, never in artist mode). The builder is the
+  // only coverage reader for copy; every guard fails silent to
+  // today's count line. Festival copy is unlicensed, renders nothing.
+  const reserve = reserveDisclosure(eventsQuery.data?.coverage, {
+    city: place.city,
+    effectiveQuery,
+    displayedCount: events.length,
+    rawCount: rawEvents.length,
+    isPlaceholderData: eventsQuery.isPlaceholderData,
+    clientNarrowing: clientNarrowingActive,
+  });
+  // Radius disclosure (zz-radius-copy-1735): exact three-state line
+  // from encore-radius-copy.js — applied split counts, partial, or
+  // metro (applied is the normal state since centroid forwarding;
+  // metro renders only when no contributing lane applied, and no
+  // mileage is claimed then). Reserve's truncated
+  // count frame keeps its segment and takes the count-free clause.
+  const radiusInput = {
+    count: events.length,
+    festivalCount: events.filter((e) => e.isFestival).length,
+    clubCount: events.filter((e) => !e.isFestival).length,
+    label: place.label,
+    festivalsOnly,
+    radiusApplied: eventsQuery.data?.radiusApplied ?? false,
+    radiusPartial: eventsQuery.data?.radiusPartial ?? false,
+    radiusMiles: eventsQuery.data?.radiusMiles ?? null,
+    festivalRadiusMiles: eventsQuery.data?.festivalRadiusMiles ?? null,
+    radiusScope: eventsQuery.data?.radiusScope ?? null,
+    widened: eventsQuery.data?.widened ?? false,
+  };
+  const radiusLine = radiusCountLine(radiusInput);
+  const radiusSuffix = (() => {
+    const clause = radiusClause(radiusInput);
+    return clause ? ` · ${clause}` : "";
+  })();
+  // The search-bounds truncated line ("Showing the first 120 of N
+  // matches") states the same selection cut the reserve frame now
+  // states in the count line; rendering both would duplicate it.
+  // Placeholder disclosure (zz-loading-states-1730.md §2): previous
+  // cards never render under the new city header/count, empty states
+  // never assert mid-fetch, fetch cue lives outside the filter panel.
+  const loading = placeholderDisclosure({
+    isPending: eventsQuery.isPending,
+    isFetching: eventsQuery.isFetching,
+    isPlaceholderData: eventsQuery.isPlaceholderData,
+    visibleCount: events.length,
+    city: place.city,
+  });
+  const searchCount =
+    rawSearchCount && !(reserve && searchBounds.searchTruncated)
+      ? rawSearchCount
+      : null;
+  // Header count honesty (1730): copy/predicates in header-count.js.
+  // atCap is proven truncation only, never raw === cap alone.
+  const coverageData = eventsQuery.data?.coverage;
+  // "Didn't respond / couldn't reach" is licensed for down/timeout
+  // only; unknown lanes (and stale-cache failed names, whose states
+  // cannot be distinguished) are couldn't-check copy.
+  const unreachableFailedNames = sourceStates.length > 0
+    ? [...new Set(sourceStates
+        .filter((s) => s.state === "down" || s.state === "timeout")
+        .map((s) => s.label).filter(Boolean))]
+    : [];
+  const unknownNames = sourceStates.length > 0
+    ? [...new Set(sourceStates
+        .filter((s) => s.state === "unknown")
+        .map((s) => s.label).filter(Boolean))]
+    : failedNames;
+  const header = headerCount({
+    n: events.length, raw: rawEvents.length, city: place.city,
+    clientNarrowing: clientNarrowingActive, queryApplied,
+    artistQuery, dateScoped: datePreset !== "all",
+    reserveSegment: reserve?.countSegment ?? null,
+    atCap: Boolean(reserve) || searchBounds.searchTruncated === true ||
+      searchBounds.poolTruncated === true ||
+      (coverageData != null && coverageData.poolSize > coverageData.returned &&
+        coverageData.returned === rawEvents.length),
+    sourcesUsed: shownSources, sourcesFailed: unreachableFailedNames,
+    sourcesUnknown: unknownNames, sourcesDegraded: degradedNames,
+    sourcesNotCovered: sourceStates
+      .filter((s) => s.state === "not-covered")
+      .map((s) => s.label).filter(Boolean),
+    sourcesEmpty: eventsQuery.data?.sourcesEmpty ??
+      disclosure.checked,
+    sourcesSearched: eventsQuery.data?.sourcesSearched ??
+      (sourceStates.length > 0
+        ? sourceStates.filter((e) =>
+            ["ok", "empty", "partial"].includes(e.state)).map((e) => e.label)
+        : null),
+  });
+  const emptyCopy = emptyStateCopy({
+    raw: rawEvents.length, city: place.city, filtersActive,
+    clientNarrowing: clientNarrowingActive, queryApplied, artistQuery,
+    sourcesFailed: unreachableFailedNames, sourcesUnknown: unknownNames,
+    sourcesDegraded: degradedNames,
+  });
+  // SF-02 exact copy (error-states §5.3, zz-sf02-fix-spec §3/§6):
+  // down/timeout lanes only — partial lanes responded and unknown
+  // lanes couldn't be checked, so "Couldn't reach" would be false
+  // for them; their shim disclosure lines render below unchanged.
+  // Placeholder data (previous place) never mints this copy.
+  const unreachableNames = eventsQuery.isPlaceholderData
+    ? []
+    : [...new Set(sourceStates
+        .filter((s) => s.state === "down" || s.state === "timeout")
+        .map((s) => s.label)
+        .filter(Boolean))];
+  const joinUnreachable = (names: string[]) =>
+    names.length <= 1 ? (names[0] ?? "")
+    : names.length === 2 ? `${names[0]} and ${names[1]}`
+    : `${names[0]}, ${names[1]}, and ${names.length - 2} more`;
+  const partialBanner = unreachableNames.length
+    ? `Couldn't reach ${joinUnreachable(unreachableNames)} — this list may be incomplete.`
+    : null;
+  const partialZeroBody = unreachableNames.length
+    ? `Couldn't reach ${joinUnreachable(unreachableNames)} — there may be shows we can't see right now.`
+    : null;
+  // Provisional count replaces the header segment only in the plain
+  // state where that segment is the bare "{n} shows near {city}":
+  // filtered/reserve/at-cap segments (header-count licensing) carry
+  // honesty the provisional sentence would erase or misstate as a
+  // total, so those states keep the header segment + floor clause.
+  const provisionalCount =
+    unreachableNames.length > 0 && events.length > 0 &&
+    !loading.isPlaceholder && !filtersActive &&
+    header.segment ===
+      `${events.length} show${events.length === 1 ? "" : "s"} near ${place.city}`
+      ? `${events.length} event${events.length === 1 ? "" : "s"} in ${place.city} — ${
+          unreachableNames.length === 1
+            ? "one source"
+            : `${unreachableNames.length} sources`
+        } didn't respond, so this may be incomplete.`
+      : null;
+  const countLine = provisionalCount
+    ? `${provisionalCount}${radiusSentence(radiusInput)}`
+    : header.plain
+      ? radiusLine
+      : `${header.segment}${radiusSuffix}`;
+  // Shim down/timeout lines duplicate the exact banner/body above.
+  // Reserve sentences own their missing-shows fact: the partial line
+  // restating it as a fetch cause (suburb couldn't-load; Dice
+  // incomplete/oversized/pool-truncated) is suppressed so one absence
+  // never gets two causes. Distinct partial facts (festival/browse/
+  // wrong-state/slug) and unknown lines stay.
+  const disclosureLines = disclosure.banner.filter((line) => {
+    if (partialBanner &&
+        /didn't respond|took too long to respond/.test(line))
+      return false;
+    if (reserve?.sentenceParts.suburb &&
+        /^Some nearby suburb listings on .+ couldn't be loaded\.$/
+          .test(line))
+      return false;
+    if (reserve?.sentenceParts.dice &&
+        /^(?:Dice returned (?:incomplete listings|more listings than we could read)|Dice had more listings than we can show at once|Some nearby suburb listings on Dice couldn't be loaded)/
+          .test(line))
+      return false;
+    return true;
+  });
+  // SF-02/SF-05 status detail (§5.1, zz-sf-assertion-gaps-0112):
+  // Checked line + [Details] expansion. Answered = ok/empty/partial
+  // (header sourcesSearched precedent); down/timeout/unknown/
+  // not-covered never count as checked. Row counts are envelope
+  // counts pre-merge (§5.1 contributed counts); a null count claims
+  // no number. No sourceStates (stale-cache skew) => no Checked
+  // claim at all. Checked line stays visible expanded or not;
+  // button text stays exactly "Details" (aria-expanded carries
+  // state). Rendered outside any live region by both callers.
+  const genuineEmpty = !emptyCopy && !filtersEmptiedMatches &&
+    !queryApplied && !filtersActive &&
+    !(rawEvents.length > 0 && disclosure.hasBanner);
+  const checkedCount = sourceStates.filter((s) =>
+    ["ok", "empty", "partial"].includes(s.state)).length;
+  const checkedLine = checkedCount === sourceStates.length
+    ? `Checked ${sourceStates.length} sources`
+    : `Checked ${checkedCount} of ${sourceStates.length} sources`;
+  const sourceDetailRow = (s: (typeof sourceStates)[number]) => {
+    const shows = s.count !== null && s.count > 0
+      ? `${s.count} show${s.count === 1 ? "" : "s"}` : null;
+    switch (s.state) {
+      case "ok":
+        return `${s.label} — ${shows ?? (s.count === 0 ? "no shows listed" : "shows listed")}`;
+      case "empty":
+        return `${s.label} — no shows listed`;
+      case "partial":
+        return shows
+          ? `${s.label} — ${shows} (incomplete)`
+          : `${s.label} — incomplete listings`;
+      case "down":
+        return `${s.label} — couldn't be reached`;
+      case "timeout":
+        return `${s.label} — timed out`;
+      case "not-covered":
+        return `${s.label} — not checked`;
+      default:
+        return `${s.label} — couldn't be checked`;
+    }
+  };
+  const sourceStatusDetail = (align = "") =>
+    sourceStates.length === 0 || loading.isPlaceholder ? null : (
+      <div className="mt-2 text-sm text-[#b3b3b3]">
+        <div className={`flex flex-wrap items-center gap-2 ${align}`}>
+          <p>{checkedTime ? `${checkedLine} · ${checkedTime}` : checkedLine}</p>
+          <button
+            type="button"
+            onClick={() => setSourceDetailsOpen((open) => !open)}
+            aria-expanded={sourceDetailsOpen}
+            aria-controls={sourceDetailsOpen ? "source-status-detail" : undefined}
+            className="rounded-full border border-[#727272] px-4 py-1.5 text-xs font-bold text-white transition hover:border-white"
+          >Details</button>
+        </div>
+        {sourceDetailsOpen && (
+          <ul id="source-status-detail" className="mt-2 inline-block text-left">
+            {sourceStates.map((s) => (
+              <li key={s.slug}>{sourceDetailRow(s)}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  // Announcer fingerprint (spec §7): identity + narrowing scope +
+  // truncated/reserveNote, never poolSize/remaining/buckets, so pool
+  // drift on a background refetch stays silent. Speech goes through
+  // the existing polite announcer only; the sentence node itself is
+  // plain text with no live region. Placeholder/loading states never
+  // record a fingerprint (G3/D4).
+  const reserveStateRef = useRef<ReserveAnnounceState | null>(null);
+  const reserveAnnounceSeqRef = useRef(0);
+  const reserveIdentity =
+    `${place.label}|${datePreset}|${range.start ?? ""}|${range.end ?? ""}|${effectiveQuery}`;
+  const reserveScope = `${festivalsOnly}|${maxPrice ?? ""}|${includeNoPrice}`;
+  useEffect(() => {
+    if (view !== "home") return;
+    if (!eventsQuery.data || eventsQuery.isPlaceholderData ||
+        eventsQuery.isFetching) return;
+    const decision = nextReserveAnnouncement(reserveStateRef.current, {
+      identity: reserveIdentity,
+      scope: reserveScope,
+      refreshGen,
+      disclosure: reserve,
+      now: Date.now(),
+    });
+    reserveStateRef.current = decision.state;
+    if (decision.kind && decision.text) {
+      announce(
+        decision.text,
+        "polite",
+        `reserve:${++reserveAnnounceSeqRef.current}`,
+      );
+    }
+    // reserve is rebuilt per render; its two strings are the deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    reserve?.countSegment,
+    reserve?.sentence,
+    reserveIdentity,
+    reserveScope,
+    refreshGen,
+    view,
+    eventsQuery.data,
+    eventsQuery.isPlaceholderData,
+    eventsQuery.isFetching,
+  ]);
+
+  function clearFilters() {
+    setDatePreset("all");
+    setCustomStart("");
+    setCustomEnd("");
+    setMaxPrice(null);
+    setArtistInput("");
+    setArtistQuery("");
+    setFestivalsOnly(false);
+  }
+
+  function refresh() {
+    setRefreshGen((g) => g + 1);
+    forceKeysRef.current.add(JSON.stringify(eventsKey));
+    void queryClient.invalidateQueries({ queryKey: eventsKey });
+  }
+
+  function applyPlace(p: Place, note: string) {
+    setPlace(p);
+    setPlaceNote(note);
+    setLocationOpen(false);
+    setLocationError(null);
+    setLocationCandidates([]);
+    setView("home");
+    setOpenEvent(null);
+  }
+
+  const geocodeMutation = useMutation({
+    mutationFn: (query: string) => api.geocode({ query }),
+    onSuccess: (res) => {
+      if (!res.place && res.candidates.length > 1) {
+        setLocationCandidates(res.candidates);
+        setLocationError(null);
+        return;
+      }
+      if (res.place) applyPlace(res.place, `Showing shows near ${res.place.label}`);
+      else
+        setLocationError(
+          "Couldn't find that place — Encore covers US cities for now. Try “Austin, TX”.",
+        );
+    },
+    onError: () => setLocationError("Location search failed — try again in a moment."),
+  });
+
+  function useMyLocation() {
+    if (!("geolocation" in navigator)) {
+      setLocationError("This browser doesn't offer location access — search a city instead.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        // Round before it leaves the device: city-level is all we need.
+        // Zero test after rounding: a 0 axis is the sentinel, not a place.
+        const lat = Math.round(pos.coords.latitude * 100) / 100;
+        const lng = Math.round(pos.coords.longitude * 100) / 100;
+        if (lat === 0 || lng === 0) {
+          setLocationError("Couldn't name your location — search a city instead.");
+          return;
+        }
+        api
+          .reverseGeocode({ lat, lng })
+          .then((res) => {
+            if (res.place) applyPlace(res.place, `Using your location: ${res.place.label}`);
+            else setLocationError(res.message ?? "Couldn't name your location — search a city instead.");
+          })
+          .catch(() => setLocationError("Location lookup failed — search a city instead."));
+      },
+      () => setLocationError("Location access was denied — search a city instead."),
+      { timeout: 10000 },
+    );
+  }
+
+  // ---- playback: native audio only ----
+  // ONE persistent <audio> element for iTunes/Deezer previews; official
+  // SoundCloud/Bandcamp embeds for full tracks. Every play tap starts
+  // sound synchronously inside the gesture. YouTube is not used for
+  // tracks (error 153 in this webview's opaque origin).
+  useEffect(() => {
+    nowPlayingRef.current = nowPlaying;
+  }, [nowPlaying]);
+
+  const SILENT_WAV =
+    "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+
+  // iOS audioSession hygiene (zz-ios-audio-state-1725 §6): declare a
+  // playback session on every play tap — cache-hit included — not only
+  // on the async unlock path. Feature-detected; native <audio> defaults
+  // to playback, so this is spec hygiene, never a blocker.
+  function setPlaybackAudioSession() {
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = "playback";
+    } catch {
+      // guarded nicety
+    }
+  }
+
+  // Unlock the audio element inside a tap so a cold fetch can still start
+  // sound when it resolves a moment later (iOS gesture rule).
+  function unlockAudio() {
+    setPlaybackAudioSession();
+    const audio = audioRef.current;
+    if (!audio || !audio.paused) return;
+    // Never resume an old paused track during a fetch; only unlock a
+    // fresh element. Hosted CSP media-src allows data: (public/_headers,
+    // vercel.json), so the silent WAV is not CSP-blocked; failure would
+    // still be non-fatal — the real play() is generation-guarded.
+    if (audio.src && !audio.src.startsWith("data:")) return;
+    if (!audio.src) audio.src = SILENT_WAV;
+    void audio.play().catch(() => undefined);
+  }
+
+  function startTrack(track: Track) {
+    setDockArtBroken(false);
+    const audio = audioRef.current;
+    const gen = ++playGenRef.current;
+    setProgress({ current: 0, duration: track.kind === "preview" ? 30 : 0 });
+    if (track.audioUrl && audio) {
+      audio.src = track.audioUrl;
+      // No audio.volume assignment, by decision (zz-ios-guards-2210):
+      // iOS ignores element volume (hardware buttons own it), there is
+      // no volume UI to honor, and the artifact tree already removed
+      // its `volume = 1` — hosted matches it. Do not re-add in one tree.
+      void audio.play().catch((err: unknown) => {
+        if (gen !== playGenRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setShowTapToPlay(true);
+      });
+    } else if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+    }
+    setShowTapToPlay(false);
+    if ("mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title,
+          artist: track.artist,
+          album: track.album ?? undefined,
+          artwork: track.artwork ? [{ src: track.artwork, sizes: "600x600" }] : undefined,
+        });
+      } catch {
+        // metadata is a nicety, never a blocker
+      }
+    }
+  }
+
+  function playTracks(event: ConcertEvent, tracks: Track[], index: number, label: string) {
+    // Filter dead tracks before any mutation: an all-dead queue toasts
+    // in place and leaves current playback (and every generation)
+    // untouched — no dock, no navigation.
+    const playable = playableTracks(tracks, providersSeenRef.current);
+    if (playable.length === 0) {
+      setToast(`No playable preview for ${label || "this show"} yet.`);
+      return;
+    }
+    // Remap the tapped position by key: filtering may have removed
+    // tracks before it. A tapped dead track (or stale index) starts at
+    // the first playable track instead of docking dead.
+    const wantedKey = tracks[index]?.key;
+    const found = playable.findIndex((t) => t.key === wantedKey);
+    const startIndex = found >= 0 ? found : 0;
+    const track = playable[startIndex];
+    if (!track) return;
+    skipCountRef.current = 0;
+    setPlayerNote(null);
+    startTrack(track);
+    // No phantom playing: native audio flips playing on onPlaying;
+    // embeds mount immediately.
+    setNowPlaying({
+      event,
+      tracks: playable,
+      index: startIndex,
+      label,
+      playing: Boolean(track.embedUrl),
+    });
+  }
+
+  function advance(delta: number) {
+    const np = nowPlayingRef.current;
+    if (!np) return;
+    const next = np.index + delta;
+    if (next < 0 || next >= np.tracks.length) {
+      setNowPlaying({ ...np, playing: false });
+      return;
+    }
+    const track = np.tracks[next];
+    if (!track) return;
+    startTrack(track);
+    setNowPlaying({ ...np, index: next, playing: Boolean(track.embedUrl) });
+  }
+
+  // Fall-through: a dead stream tries the alternate source for the same
+  // song first, then skips to the next track (capped). The user hears
+  // music, not an error.
+  function handleAudioError() {
+    const np = nowPlayingRef.current;
+    const track = np?.tracks[np.index];
+    const audio = audioRef.current;
+    if (!np || !track || !audio || !track.audioUrl) return;
+    if (
+      track.altAudioUrl &&
+      sourceAllowed(track.altSource, providersSeenRef.current) &&
+      !altTriedRef.current.has(track.key)
+    ) {
+      altTriedRef.current.add(track.key);
+      audio.src = track.altAudioUrl;
+      // Generation guard (zz-ios-audio-state-1725 §4): the retry is a
+      // new play intent — it invalidates any pending earlier catch, and
+      // a superseding tap invalidates this retry's catch, so a stale
+      // rejection can never raise tap-to-play over the newer track.
+      const gen = ++playGenRef.current;
+      void audio.play().catch((err: unknown) => {
+        if (gen !== playGenRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setShowTapToPlay(true);
+      });
+      setPlayerNote(`Switched to ${track.altSource ?? "alternate"} stream.`);
+      setNowPlaying({
+        ...np,
+        tracks: np.tracks.map((t, i) =>
+          i === np.index
+            ? { ...t, source: track.altSource ?? t.source, audioUrl: track.altAudioUrl }
+            : t,
+        ),
+      });
+      return;
+    }
+    skipCountRef.current += 1;
+    if (skipCountRef.current > 3 || np.index + 1 >= np.tracks.length) {
+      setPlayerNote("That stream wouldn't play — tap another track.");
+      setNowPlaying({ ...np, playing: false });
+      return;
+    }
+    setPlayerNote(`Couldn't play “${track.title}” — skipped to the next track.`);
+    advance(1);
+  }
+
+  // Every play button makes sound: card play starts the headliner's top
+  // track in place (prefetched, so the tap gesture chain is unbroken)
+  // and shows the docked player — it never just navigates.
+  function playCard(event: ConcertEvent) {
+    // Tap-to-cancel: tapping the fetching card kills its fetch intent;
+    // the late resolution is inert (generation guard below). Current
+    // playback is never touched by a cancel.
+    if (cardLoadingId === event.id) {
+      ++cardFetchGenRef.current;
+      setCardLoadingId(null);
+      return;
+    }
+    if (event.isFestival && (event.artists?.length ?? 0) >= 2) {
+      const label = "Lineup Mix";
+      if (nowPlaying?.event.id === event.id && nowPlaying.label === label) {
+        togglePlayPause();
+        return;
+      }
+      const fetchGen = ++cardFetchGenRef.current;
+      unlockAudio();
+      setCardLoadingId(event.id);
+      api
+        .getLineupAudio({ artists: sampleMixArtists(event.artists ?? []) })
+        .then((res) => {
+          noteProviders(res.results.find((r) => r.providers)?.providers);
+          if (fetchGen !== cardFetchGenRef.current) return;
+          const mix = buildLineupMix(res.results);
+          if (mix.length > 0) playTracks(event, mix, 0, label);
+          else if (res.results.some(isUnknownResult))
+            setToast(
+              res.results.some((r) => r.status === "timeout")
+                ? `Couldn't load ${event.name} previews in time — tap to retry.`
+                : `Couldn't load ${event.name} previews just now — tap to retry.`,
+            );
+          else setToast(`No playable previews for ${event.name} yet.`);
+        })
+        .catch(() => {
+          if (fetchGen !== cardFetchGenRef.current) return;
+          setToast(`Couldn't build the ${event.name} mix — tap to retry.`);
+        })
+        .finally(() => {
+          if (fetchGen === cardFetchGenRef.current) setCardLoadingId(null);
+        });
+      return;
+    }
+    const label = `${event.artist} sampler`;
+    if (nowPlaying?.event.id === event.id && nowPlaying.label === label) {
+      togglePlayPause();
+      return;
+    }
+    type AudioData = ApiResponse<typeof api, "getArtistAudio">;
+    const cached = queryClient.getQueryData<AudioData>(["audio", event.artist]);
+    noteProviders(cached?.providers);
+    const cachedTracks = cached
+      ? playableTracks(
+          cached.tracks.map((t) => toTrack(t, event.artist, 0)),
+          cached.providers ?? providersSeenRef.current,
+        )
+      : [];
+    if (cachedTracks.length > 0) {
+      // A cached card tap supersedes any other card's pending fetch.
+      ++cardFetchGenRef.current;
+      setCardLoadingId(null);
+      // Cache hits never reach unlockAudio(); set the playback session
+      // here, synchronously in the tap gesture.
+      setPlaybackAudioSession();
+      playTracks(event, cachedTracks, 0, label);
+      return;
+    }
+    // All-dead/empty cache falls through to one fetch before toasting.
+    const fetchGen = ++cardFetchGenRef.current;
+    unlockAudio();
+    setCardLoadingId(event.id);
+    api
+      .getArtistAudio({ artist: event.artist })
+      .then((res) => {
+        noteProviders(res.providers);
+        queryClient.setQueryData(["audio", event.artist], res);
+        if (fetchGen !== cardFetchGenRef.current) return;
+        const tracks = playableTracks(
+          res.tracks.map((t) => toTrack(t, event.artist, 0)),
+          res.providers,
+        );
+        if (tracks.length > 0) {
+          playTracks(event, tracks, 0, label);
+        } else {
+          setToast(`No playable previews for ${event.artist} yet.`);
+        }
+      })
+      .catch(() => {
+        if (fetchGen !== cardFetchGenRef.current) return;
+        setToast(`Couldn't load ${event.artist}'s sampler — tap to retry.`);
+      })
+      .finally(() => {
+        if (fetchGen === cardFetchGenRef.current) setCardLoadingId(null);
+      });
+  }
+
+  function togglePlayPause() {
+    // Pause/resume is a newer intent than any pending card fetch.
+    ++cardFetchGenRef.current;
+    setCardLoadingId(null);
+    if (!nowPlaying) return;
+    const track = nowPlaying.tracks[nowPlaying.index];
+    if (!track) return;
+    if (track.embedUrl) {
+      // Embed pause = unmount the widget (stops sound); play remounts it
+      // with autoplay. Honest and reliable across SoundCloud/Bandcamp.
+      setNowPlaying({ ...nowPlaying, playing: !nowPlaying.playing });
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (nowPlaying.playing) {
+      audio.pause();
+      setNowPlaying({ ...nowPlaying, playing: false });
+    } else {
+      if (!audio.src && track.audioUrl) audio.src = track.audioUrl;
+      const gen = ++playGenRef.current;
+      void audio.play().catch((err: unknown) => {
+        if (gen !== playGenRef.current) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setShowTapToPlay(true);
+      });
+      setShowTapToPlay(false);
+    }
+  }
+
+  function stepTrack(delta: number) {
+    // Next/prev is a newer intent than any pending card fetch.
+    ++cardFetchGenRef.current;
+    setCardLoadingId(null);
+    skipCountRef.current = 0;
+    advance(delta);
+  }
+
+  function stopPlayback() {
+    // Stop is a newer intent than any pending card fetch: its late
+    // resolution must not resurrect playback after the user stopped.
+    ++cardFetchGenRef.current;
+    setCardLoadingId(null);
+    const audio = audioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.removeAttribute("src");
+    }
+    setNowPlaying(null);
+    setShowTapToPlay(false);
+    setPlayerNote(null);
+  }
+
+  const currentTrack = nowPlaying?.tracks[nowPlaying.index] ?? null;
+
+  // Dock-clip fix (zz-dock-clip-fix-1850): no magic bottom offsets. The
+  // bottom stack and dock are measured and published as CSS variables on
+  // the app root; dock/toast/main offsets derive from them, so the stack
+  // can never paint over the attribution row regardless of safe-area,
+  // text scaling, or row-height changes. The vars drive only `bottom`
+  // offsets and main padding, neither of which changes the measured
+  // heights, so no ResizeObserver feedback loop is possible. DOM is not
+  // restructured (reparenting would remount the embed iframe).
+  const appRootRef = useRef<HTMLDivElement>(null);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  // P0-3 (zz-design-verify-2110): exactly one primary playing surface.
+  // The bottom stack (seek + mini transport + attribution) is it for
+  // previews; the floating dock survives only to mount the official
+  // SoundCloud/Bandcamp embed iframe, stripped of its duplicate title,
+  // Stop button, EQ, and attribution. Measured before: dock 274px +
+  // stack 157.5px, 2x Stop, title x3, EQ in row+dock (+mini on sm+).
+  const dockOpen = Boolean(nowPlaying && currentTrack?.embedUrl);
+  // Synchronous measure before paint on mount and on every state change
+  // that can resize the stack/dock, so there is no one-frame clip while
+  // waiting for the observer (e.g. preview<->embed, hint/note rows).
+  useLayoutEffect(() => {
+    const root = appRootRef.current;
+    if (!root) return;
+    if (stackRef.current)
+      root.style.setProperty(
+        "--encore-stack-h",
+        `${stackRef.current.getBoundingClientRect().height}px`,
+      );
+    root.style.setProperty(
+      "--encore-dock-h",
+      dockRef.current
+        ? `${dockRef.current.getBoundingClientRect().height}px`
+        : "0px",
+    );
+  }, [
+    dockOpen,
+    currentTrack?.key,
+    currentTrack?.embedUrl,
+    nowPlaying?.playing,
+    showTapToPlay,
+    playerNote,
+  ]);
+  // Observer covers what state cannot know: resize/rotation across the
+  // md breakpoint, safe-area insets, and font scaling/wrapping.
+  useEffect(() => {
+    const root = appRootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const h = e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height;
+        if (e.target === stackRef.current)
+          root.style.setProperty("--encore-stack-h", `${h}px`);
+        else if (e.target === dockRef.current)
+          root.style.setProperty("--encore-dock-h", `${h}px`);
+      }
+    });
+    if (stackRef.current) ro.observe(stackRef.current);
+    if (dockRef.current) ro.observe(dockRef.current);
+    return () => ro.disconnect();
+  }, [dockOpen]);
+
+  return (
+    <div ref={appRootRef} className="flex min-h-dvh bg-black text-white">
+      {/* Announcer pair: the shell's only live regions. Outside the toast,
+          dock, nav, and dialog; never inert, never removed, never given
+          React children — announce() writes textContent. */}
+      <div
+        id="announce-polite"
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      />
+      <div
+        id="announce-assertive"
+        className="sr-only"
+        role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
+      />
+      <aside className="sticky top-0 hidden h-dvh w-72 shrink-0 flex-col gap-2 p-2 md:flex">
+        <div className="rounded-lg bg-[#121212] px-4 pt-4 pb-2">
+          <p className="text-2xl font-extrabold tracking-tight">
+            Encore<span className="text-[#1db954]">.</span>
+          </p>
+          <p className="text-xs text-[#b3b3b3]">Live music near you, tonight</p>
+        </div>
+        <nav aria-label="Main" className="rounded-lg bg-[#121212] px-3 py-3">
+          <button
+            type="button"
+            onClick={() => {
+              setView("home");
+              setOpenEvent(null);
+            }}
+            className={`flex w-full items-center gap-4 rounded-md px-2 py-2 text-left font-bold transition hover:text-white ${view === "home" && !openEvent ? "text-white" : "text-[#b3b3b3]"}`}
+          >
+            <Home size={24} /> Home
+          </button>
+        </nav>
+        <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212] px-3 py-4">
+          <button
+            type="button"
+            onClick={() => {
+              setView("saved");
+              setOpenEvent(null);
+            }}
+            className={`flex items-center gap-4 rounded-md px-2 py-1 text-left font-bold transition hover:text-white ${view === "saved" ? "text-white" : "text-[#b3b3b3]"}`}
+          >
+            <Library size={24} /> Saved Shows
+          </button>
+          <div className="spotify-scroll mt-3 min-h-0 flex-1 overflow-y-auto">
+            {savedEvents.length === 0 ? (
+              <div className="px-2 py-2">
+                <p className="text-sm text-[#b3b3b3]">
+                  {savedQuarantined > 0
+                    ? "Some saved shows couldn't be read and were kept aside safely on this browser — they haven't been deleted."
+                    : "Nothing saved yet. Tap the heart on a show to keep it here."}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setView("home")}
+                  className="mt-2 rounded-full bg-white px-4 py-1.5 text-sm font-bold text-black transition hover:scale-[1.03]"
+                >
+                  Browse shows
+                </button>
+              </div>
+            ) : (
+              savedEvents.map((e) => (
+                <button
+                  key={e.id}
+                  type="button"
+                  onClick={() => setOpenEvent(withPrice(e, priceMap))}
+                  className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition hover:bg-[#1f1f1f]"
+                >
+                  <Cover event={e} imageMap={imageMap} size={44} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">{e.artist}</span>
+                    <span className="block truncate text-xs text-[#b3b3b3]">
+                      {fmtDate(e.date)} · {venueLabel(e)}
+                    </span>
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+          <div className="mt-3 border-t border-[#2a2a2a] px-2 pt-3">
+            <p className="flex items-center gap-2 text-sm font-bold">
+              <MapPin size={16} className="text-[#1db954]" /> {place.label}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-[#b3b3b3]">{placeNote}</p>
+          </div>
+        </div>
+      </aside>
+
+      <main
+        className="min-w-0 flex-1 p-2"
+        style={{ paddingBottom: "calc(var(--encore-stack-h) + 16px)" }}
+      >
+        <div className="spotify-scroll min-h-full rounded-lg bg-[linear-gradient(180deg,#1a2e22_0,#121212_320px)]">
+          {openEvent ? (
+            <EventDetail
+              event={withPrice(openEvent, priceMap)}
+              imageMap={imageMap}
+              saved={isSavedEvent(openEvent)}
+              onBack={() => setOpenEvent(null)}
+              onToggleSaved={() => toggleSaved.mutate(withPrice(openEvent, priceMap))}
+              onPlayTracks={playTracks}
+              nowPlaying={nowPlaying}
+              onTogglePlayPause={togglePlayPause}
+              providers={providersSeen}
+              onProvidersSeen={noteProviders}
+              anchorLabel={view === "saved" ? undefined : place.label}
+            />
+          ) : view === "saved" ? (
+            <section className="px-4 py-6 sm:px-6">
+              <h1 className="text-3xl font-extrabold tracking-tight">Saved Shows</h1>
+              {savedEvents.length > 0 && (
+                <p className="mt-1 text-sm text-[#b3b3b3]">
+                  {providerCopy(providersSeen).savedHeader}
+                </p>
+              )}
+              {savedEvents.length === 0 ? (
+                <div className="mt-10 rounded-lg bg-[#1f1f1f] p-6 text-center">
+                  <ListMusic size={40} className="mx-auto text-[#b3b3b3]" />
+                  <p className="mt-3 font-bold">
+                    {savedQuarantined > 0
+                      ? "Some saved shows couldn't be read."
+                      : "Nothing saved yet."}
+                  </p>
+                  <p className="mt-1 text-sm text-[#b3b3b3]">
+                    {savedQuarantined > 0
+                      ? "They were kept aside safely on this browser and haven't been deleted. New saves will appear here."
+                      : "Tap the heart on any show and it'll wait for you here."}
+                  </p>
+                  {providerCopy(providersSeen).savedEmpty && (
+                    <p className="mt-1 text-sm text-[#b3b3b3]">
+                      {providerCopy(providersSeen).savedEmpty}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setView("home")}
+                    className="mt-4 rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition hover:scale-[1.03]"
+                  >
+                    Browse shows near {place.city}
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                  {savedEvents.map((e) => (
+                      <EventCard
+                      key={e.id}
+                      event={withPrice(e, priceMap)}
+                      imageMap={imageMap}
+                      genre={anyProviderOn(providersSeen) ? genreMap[e.artist] : undefined} artwork={anyProviderOn(providersSeen) ? metaArtMap[e.artist] : undefined} providers={providersSeen}
+                      saved
+                      loading={cardLoadingId === e.id}
+                      playingThis={Boolean(
+                        nowPlaying?.event.id === e.id &&
+                          nowPlaying.label === `${e.artist} sampler` &&
+                          nowPlaying.playing,
+                      )}
+                      onPlay={() => playCard(withPrice(e, priceMap))}
+                      onOpen={() => setOpenEvent(withPrice(e, priceMap))}
+                      onToggleSaved={() => toggleSaved.mutate(withPrice(e, priceMap))}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : (
+            <section className="px-4 pt-2 pb-5 sm:px-6 sm:pt-5">
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 md:hidden">
+                  <p className="text-xl leading-none font-extrabold tracking-tight">
+                    Encore<span className="text-[#1db954]">.</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLocationOpen(true)}
+                  aria-label={`Location: ${place.label}. Change city`}
+                  className="ml-auto flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-[#1f1f1f] px-3 py-2 text-sm font-bold"
+                >
+                  <MapPin size={15} className="shrink-0 text-[#1db954]" />
+                  <span className="truncate">{place.label}</span>
+                  <ChevronDown size={14} className="shrink-0 text-[#b3b3b3]" />
+                </button>
+              </div>
+
+              <h1 className="sr-only font-extrabold tracking-tight sm:not-sr-only sm:mt-3 sm:text-4xl">
+                {loading.headerText}
+              </h1>
+              <p className="mt-0.5 hidden text-sm text-[#e5e5e5] sm:block">
+                {providerCopy(providersSeen).homeHero}
+              </p>
+
+
+              {/* P0-4: ONE chip rail. Every date/price option lives here
+                  exactly once (the old inline panel re-rendered Tonight /
+                  This weekend / Next 7 days / $50 / $100 a second time).
+                  Tap an active chip again to clear it — that replaces the
+                  old All dates / Any price chips. The Filters chip opens
+                  an overlay sheet holding only what is NOT on this rail
+                  (sort, custom dates, include-no-price, refresh, clear). */}
+              <div
+                className="spotify-scroll -mx-4 mt-2 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:mt-3 sm:px-0"
+                role="group"
+                aria-label="Quick filters"
+              >
+                <Chip active={!festivalsOnly} onClick={() => setFestivalsOnly(false)}>
+                  All shows
+                </Chip>
+                <Chip active={festivalsOnly} onClick={() => setFestivalsOnly(true)}>
+                  Festivals
+                </Chip>
+                <Chip active={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+                  <SlidersHorizontal size={14} className="mr-1 inline" /> Filters
+                  {(datePreset !== "all" ? 1 : 0) +
+                    (maxPrice !== null ? 1 : 0) +
+                    (sort !== "date" ? 1 : 0) >
+                  0
+                    ? ` · ${(datePreset !== "all" ? 1 : 0) + (maxPrice !== null ? 1 : 0) + (sort !== "date" ? 1 : 0)}`
+                    : ""}
+                </Chip>
+                {(
+                  [
+                    ["tonight", "Tonight"],
+                    ["weekend", "This weekend"],
+                    ["week", "Next 7 days"],
+                    ["month", "This month"],
+                    ["custom", "Custom…"],
+                  ] as Array<[DatePreset, string]>
+                ).map(([value, label]) => (
+                  <Chip
+                    key={value}
+                    active={datePreset === value}
+                    onClick={() => {
+                      if (datePreset === value) setDatePreset("all");
+                      else {
+                        setDatePreset(value);
+                        if (value === "custom") setFiltersOpen(true);
+                      }
+                    }}
+                  >
+                    {label}
+                  </Chip>
+                ))}
+                {[25, 50, 75, 100, 150, 250].map((price) => (
+                  <Chip
+                    key={price}
+                    active={maxPrice === price}
+                    onClick={() => setMaxPrice(maxPrice === price ? null : price)}
+                  >
+                    {`Up to $${price}`}
+                  </Chip>
+                ))}
+              </div>
+
+              {(!isMobile || searchOpen) && (
+              <label className="mt-2 flex items-center gap-3 rounded-full bg-[#242424] py-2.5 pr-2 pl-4 ring-1 ring-transparent transition focus-within:bg-[#2a2a2a] focus-within:ring-white/40">
+                <Search size={19} className="shrink-0 text-[#b3b3b3]" />
+                <span className="sr-only">Search artists or venues</span>
+                <input
+                  ref={artistSearchRef}
+                  name="artistQuery"
+                  type="search"
+                  autoComplete="off"
+                  aria-label="Search artists or venues"
+                  value={artistInput}
+                  onChange={(e) => setArtistInput(e.target.value)}
+                  placeholder="Search artists or venues"
+                  className="min-w-0 flex-1 bg-transparent text-sm text-white outline-none placeholder:text-[#b3b3b3]"
+                />
+                {artistInput && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setArtistInput("")}
+                    className="tap -my-2.5 flex h-11 w-11 shrink-0 items-center justify-center text-[#b3b3b3] hover:text-white"
+                  >
+                    <X size={18} />
+                  </button>
+                )}
+              </label>
+              )}
+              {showSearchHint && (!isMobile || searchOpen) && (
+                <p className="mt-1.5 text-xs text-[#b3b3b3]" aria-live="polite">
+                  Type at least 2 characters to search artists and venues.
+                </p>
+              )}
+
+
+              {filtersOpen && (
+                <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4">
+                  <button
+                    type="button"
+                    aria-hidden
+                    tabIndex={-1}
+                    onClick={() => setFiltersOpen(false)}
+                    className="absolute inset-0 cursor-default"
+                  />
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Filters"
+                    ref={filterSheetRef}
+                    className="cs-fade-in relative max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-[#1f1f1f] p-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:rounded-2xl"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="text-lg font-bold">Filters</h2>
+                      <button
+                        type="button"
+                        onClick={() => setFiltersOpen(false)}
+                        aria-label="Close filters"
+                        className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 transition hover:bg-white/20"
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                    <p className="mt-1 text-sm text-[#b3b3b3]">
+                      Date and price chips are in the rail above the shows — tap an
+                      active chip again to clear it.
+                    </p>
+                    {datePreset === "custom" && (
+                      <div className="mt-4">
+                        <span className="flex items-center gap-1.5 text-sm font-bold">
+                          <CalendarDays size={15} className="text-[#b3b3b3]" /> Custom dates
+                        </span>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                          <label className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-3 py-1.5">
+                            From
+                            <input
+                              type="date"
+                              aria-label="Start date"
+                              value={customStart}
+                              onChange={(e) => setCustomStart(e.target.value)}
+                              className="bg-transparent outline-none [color-scheme:dark]"
+                            />
+                          </label>
+                          <label className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-3 py-1.5">
+                            To
+                            <input
+                              type="date"
+                              aria-label="End date"
+                              value={customEnd}
+                              onChange={(e) => setCustomEnd(e.target.value)}
+                              className="bg-transparent outline-none [color-scheme:dark]"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    )}
+                    {maxPrice !== null && (
+                      <div className="mt-4 text-sm leading-relaxed text-[#b3b3b3]">
+                        <p>
+                          Lowest listed resale prices via Vivid Seats.
+                          {includeNoPrice
+                            ? " Shows without a listed price are included."
+                            : " Shows without a listed price are hidden."}
+                          {pricesLoading ? " Still checking prices…" : ""}
+                        </p>
+                        <label className="tap flex w-full cursor-pointer items-center gap-2 py-1 font-medium text-white">
+                          <input
+                            type="checkbox"
+                            checked={includeNoPrice}
+                            onChange={(e) => setIncludeNoPrice(e.target.checked)}
+                            className="h-5 w-5 shrink-0 accent-[#1db954]"
+                          />
+                          Include shows with no price listed
+                        </label>
+                      </div>
+                    )}
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold">Sort</span>
+                      <Chip active={sort === "date"} onClick={() => setSort("date")}>
+                        Date
+                      </Chip>
+                      <Chip active={sort === "price"} onClick={() => setSort("price")}>
+                        Price, low to high
+                      </Chip>
+                    </div>
+                    <div className="mt-4 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={refresh}
+                        disabled={eventsQuery.isFetching}
+                        aria-busy={eventsQuery.isFetching}
+                        className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-4 py-2 text-sm font-bold transition hover:bg-[#333] disabled:opacity-50"
+                      >
+                        <RefreshCw size={15} className={eventsQuery.isFetching ? "animate-spin" : ""} />
+                        Refresh listings
+                      </button>
+                      {filtersActive && (
+                        <button
+                          type="button"
+                          onClick={clearFilters}
+                          className="rounded-full px-3 py-2 text-sm font-bold text-[#b3b3b3] underline-offset-4 transition hover:text-white hover:underline"
+                        >
+                          Clear all filters
+                        </button>
+                      )}
+                    </div>
+                    {eventsQuery.data?.refreshSuppressed && (
+                      <p role="status" className="mt-2 text-sm text-[#b3b3b3]">
+                        Just refreshed — showing the listings already in hand.
+                        Try again in about {eventsQuery.data.retryAfterSec ?? 60}s.
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setFiltersOpen(false)}
+                      className="mt-5 w-full rounded-full bg-[#1db954] px-5 py-3 text-sm font-bold text-black transition hover:bg-[#1ed760]"
+                    >
+                      {eventsQuery.isPending || loading.isPlaceholder
+                        ? "Updating…"
+                        : `Show ${events.length} show${events.length === 1 ? "" : "s"}`}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-3 sm:mt-4" aria-busy={loading.ariaBusy}>
+                {loading.showFetchCue && (
+                  <p
+                    role="status"
+                    className="mb-3 flex items-center gap-2 rounded-lg bg-[#1f1f1f] px-3 py-2 text-sm text-[#e5e5e5]"
+                  >
+                    <Disc3 size={16} className="shrink-0 animate-spin text-[#1db954]" />
+                    {loading.cueText}
+                  </p>
+                )}
+                {eventsQuery.isPending ? (
+                  <>
+                    <p role="status" className="flex items-center gap-2 text-sm text-[#b3b3b3]">
+                      <Disc3 size={18} className="animate-spin text-[#1db954]" />
+                      {loading.cueText}
+                    </p>
+                    <div
+                      aria-hidden="true"
+                      className="mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                    >
+                      {Array.from({ length: SKELETON_CARDS }).map((_, i) => (
+                        <div key={i} className="animate-pulse rounded-lg bg-[#181818] p-3">
+                          <div className="aspect-square rounded-md bg-[#282828]" />
+                          {SKELETON_LINE_CLASSES.map((cls) => (
+                            <div key={cls} className={cls} />
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : eventsQuery.isError ? (
+                  <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    {/* Transport error, not SF-01: sources may be fine, so
+                        keep this body; only heading/role/actions align. */}
+                    <div role="alert">
+                      <p className="font-bold">Shows didn't load</p>
+                      <p className="mt-1 text-sm text-[#b3b3b3]">
+                        Something went wrong on our end. Your filters are saved.
+                      </p>
+                    </div>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={refresh}
+                        disabled={eventsQuery.isFetching}
+                        aria-busy={eventsQuery.isFetching}
+                        className="rounded-full bg-[#1db954] px-5 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+                      >
+                        Try again
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocationOpen(true)}
+                        className="rounded-full border border-[#727272] px-5 py-2 text-sm font-bold transition hover:border-white"
+                      >
+                        Change city
+                      </button>
+                    </div>
+                  </div>
+                ) : loading.suppressEmpty && events.length === 0 ? (
+                  <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    <p role="status" className="flex items-center justify-center gap-2 font-bold">
+                      <Disc3 size={18} className="animate-spin text-[#1db954]" />
+                      {loading.cueText ?? "Updating…"}
+                    </p>
+                    <p className="mt-1 text-sm text-[#b3b3b3]">
+                      Hang tight — results for {place.city} are on their way.
+                    </p>
+                  </div>
+                ) : allSourcesDown && !loading.isPlaceholder ? (
+                  <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    {/* SF-01: alert carries heading+body only; detail rows
+                        and buttons sit outside it so the assertive
+                        announcement names the failure + retry without
+                        reading all source rows. key re-inserts the alert
+                        when a retry fails again (same text would not
+                        re-announce). Focus is never moved. */}
+                    <div key={eventsQuery.dataUpdatedAt} role="alert">
+                      <h2 className="text-base font-bold">Shows didn't load</h2>
+                      <p className="mt-1 text-sm text-[#b3b3b3]">
+                        We couldn't reach any listing sources just now, so we
+                        don't know what's on near {place.city} yet. This
+                        doesn't mean nothing is playing.
+                      </p>
+                      <span className="sr-only">
+                        Use Try again to retry, or Change city to search
+                        somewhere else.
+                      </span>
+                    </div>
+                    <p className="mt-4 text-xs font-bold tracking-wide text-[#b3b3b3] uppercase">
+                      Checked 0 of {sourceStates.length} sources
+                      {checkedTime ? ` · ${checkedTime}` : ""}
+                    </p>
+                    <ul className="mt-2 inline-block text-left text-sm text-[#b3b3b3]">
+                      {sourceStates.map((s) => (
+                        <li key={s.slug}>
+                          {s.label} —{" "}
+                          {s.state === "timeout"
+                            ? "timed out"
+                            : s.state === "down"
+                              ? "couldn't be reached"
+                              : "couldn't be checked"}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={refresh}
+                        disabled={eventsQuery.isFetching}
+                        aria-busy={eventsQuery.isFetching}
+                        className="rounded-full bg-[#1db954] px-5 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+                      >
+                        {eventsQuery.isFetching ? "Trying again…" : "Try again"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocationOpen(true)}
+                        className="rounded-full border border-[#727272] px-5 py-2 text-sm font-bold transition hover:border-white"
+                      >
+                        Change city
+                      </button>
+                    </div>
+                  </div>
+                ) : rawEvents.length === 0 && !emptyCopy &&
+                  (disclosure.hasBanner || disclosure.footnotes.length > 0) ? (
+                  <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    {/* SF-02c (§5.3): exact heading/body in a polite
+                        status region (key re-inserts on failed retry);
+                        buttons stay outside it. Non-unreachable mixes
+                        (unknown/partial only) share the headline; their
+                        shim disclosure lines below carry the specifics,
+                        never a "No shows found" claim (ruling 0103). */}
+                    <div
+                      key={partialZeroBody ? eventsQuery.dataUpdatedAt : undefined}
+                      role={partialZeroBody ? "status" : undefined}
+                      aria-atomic={partialZeroBody ? true : undefined}
+                    >
+                      <p className="font-bold">
+                        {partialZeroBody
+                          ? `No shows to show yet near ${place.city}`
+                          : disclosure.hasBanner
+                            ? `No shows to show yet near ${place.city}`
+                            : disclosure.searched.length > 0
+                              ? `No shows found near ${place.city} for these dates.`
+                              : `No source covers ${place.city} yet.`}
+                      </p>
+                      <div className="mt-1 text-sm text-[#b3b3b3]">
+                        {partialZeroBody && <p>{partialZeroBody}</p>}
+                        {disclosure.checked.length > 0 && (
+                          <p>Checked {disclosure.checked.join(", ")}.</p>
+                        )}
+                        {disclosureLines.map((line) => (
+                          <p key={line}>{line}</p>
+                        ))}
+                        {disclosure.footnotes.map((line) => (
+                          <p key={line}>{line}</p>
+                        ))}
+                        {disclosure.hasBanner && !partialZeroBody && (
+                          <p>There may be shows we can't see right now.</p>
+                        )}
+                      </div>
+                    </div>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      {disclosure.hasBanner && (
+                        <button
+                          type="button"
+                          onClick={refresh}
+                          disabled={eventsQuery.isFetching}
+                          aria-busy={eventsQuery.isFetching}
+                          className="rounded-full bg-[#1db954] px-5 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+                        >
+                          Try again
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setLocationOpen(true)}
+                        className="rounded-full border border-[#727272] px-5 py-2 text-sm font-bold transition hover:border-white"
+                      >
+                        Change city
+                      </button>
+                    </div>
+                  </div>
+                ) : events.length === 0 ? (
+                  <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    {/* Tier-1 honest copy (§6.2): claim only the search
+                        that happened — never non-existence. */}
+                    <p className="font-bold">
+                      {emptyCopy
+                        ? emptyCopy.headline
+                        : filtersEmptiedMatches
+                        ? "No matches with those filters."
+                        : rawEvents.length > 0 && disclosure.hasBanner
+                          ? "No matches in the listings we could load."
+                          : queryApplied
+                          ? `No matches for “${artistQuery}” near ${place.city} yet.`
+                          : filtersActive
+                            ? "No shows match those filters."
+                            : `No shows found near ${place.city} for all dates.`}
+                    </p>
+                    <p className="mt-1 text-sm text-[#b3b3b3]">
+                      {emptyCopy
+                        ? emptyCopy.sub
+                        : filtersEmptiedMatches
+                        ? [
+                            maxPrice !== null
+                              ? "Your price filter may be hiding a match — some listings have no price yet."
+                              : "",
+                            festivalsOnly ? "Festivals-only is on." : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ")
+                        : queryApplied
+                          ? emptySearchSubcopy
+                          : filtersActive
+                            ? "Loosen a filter or two to see more listings."
+                            : "Try a wider date range or a nearby city — new listings are added as sources update."}
+                      {!emptyCopy?.disclosureInSub && disclosure.banner.length > 0
+                        ? ` ${disclosure.banner.join(" ")}`
+                        : ""}
+                      {disclosure.footnotes.length > 0
+                        ? ` ${disclosure.footnotes.join(" ")}`
+                        : ""}
+                    </p>
+                    <div className="mt-4 flex flex-wrap justify-center gap-2">
+                      {emptyCopy ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={clearFilters}
+                            className="rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition hover:scale-[1.03]"
+                          >
+                            {emptyCopy.clearLabel}
+                          </button>
+                          {emptyCopy.showRetry && (
+                            <button
+                              type="button"
+                              onClick={refresh}
+                              disabled={eventsQuery.isFetching}
+                              aria-busy={eventsQuery.isFetching}
+                              className="rounded-full bg-[#1db954] px-5 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+                            >
+                              {eventsQuery.isFetching ? "Trying again…" : "Try again"}
+                            </button>
+                          )}
+                        </>
+                      ) : filtersEmptiedMatches ? (
+                        <button
+                          type="button"
+                          onClick={clearFilters}
+                          className="rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition hover:scale-[1.03]"
+                        >
+                          Clear filters
+                        </button>
+                      ) : queryApplied ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={clearFilters}
+                            className="rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition hover:scale-[1.03]"
+                          >
+                            Clear search and filters
+                          </button>
+                          {datePreset !== "all" && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDatePreset("all");
+                                setCustomStart("");
+                                setCustomEnd("");
+                              }}
+                              className="rounded-full border border-[#727272] px-5 py-2 text-sm font-bold transition hover:border-white"
+                            >
+                              All dates
+                            </button>
+                          )}
+                        </>
+                      ) : filtersActive ? (
+                        <button
+                          type="button"
+                          onClick={clearFilters}
+                          className="rounded-full bg-white px-5 py-2 text-sm font-bold text-black transition hover:scale-[1.03]"
+                        >
+                          Clear all filters
+                        </button>
+                      ) : genuineEmpty ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const today = new Date();
+                            const end = new Date(today);
+                            end.setDate(end.getDate() + 30);
+                            setCustomStart(isoOf(today));
+                            setCustomEnd(isoOf(end));
+                            setDatePreset("custom");
+                          }}
+                          className="rounded-full bg-[#1db954] px-5 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760]"
+                        >
+                          See the next 30 days
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() => setLocationOpen(true)}
+                        className="rounded-full border border-[#727272] px-5 py-2 text-sm font-bold transition hover:border-white"
+                      >
+                        Change city
+                      </button>
+                    </div>
+                    {genuineEmpty && sourceStatusDetail("justify-center")}
+                  </div>
+                ) : (
+                  <>
+                    <h2 className="sr-only font-bold tracking-tight sm:not-sr-only sm:text-2xl">
+                      {festivalsOnly ? "Festivals" : "Upcoming shows"}
+                    </h2>
+                    {isMobile && !provisionalCount && (
+                      <p className="sr-only">
+                        {loading.countText ?? countLine}
+                      </p>
+                    )}
+                    <p className={`mt-0.5 text-sm text-[#b3b3b3] ${provisionalCount ? "" : "hidden md:block"}`}>
+                      {loading.countText ?? countLine}
+                      {!loading.suppressCityClaims && header.throughEligible && events.length > 0
+                        ? ` · through ${fmtDate(events.reduce((m, e) => (e.date > m ? e.date : m), events[0]?.date ?? ""))}`
+                        : ""}
+                      {!loading.suppressCityClaims ? header.sourcesLine : ""}
+                      {!loading.suppressCityClaims && !provisionalCount && !disclosure.hasBanner ? header.floorClause : ""}
+                    </p>
+                    {reserve?.sentence && (
+                      <p className="mt-0.5 text-xs leading-snug text-[#b3b3b3] sm:text-sm">
+                        {reserve.sentence}
+                      </p>
+                    )}
+                    {/* §6.3: truncation count + coverage note. Found
+                        matches do not prove completeness. */}
+                    {searchCount && !loading.isPlaceholder && (
+                      <p className="mt-0.5 text-sm text-[#b3b3b3]">{searchCount}</p>
+                    )}
+                    {searchCoverage && !loading.isPlaceholder && (
+                      <p className="mt-0.5 text-xs text-[#8a8a8a]">{searchCoverage}</p>
+                    )}
+                    {!loading.isPlaceholder &&
+                      ((partialBanner || disclosureLines.length > 0) ||
+                        disclosure.footnotes.length > 0) && (
+                      <div className="mt-2 rounded-lg bg-[#1f1f1f] p-3 text-sm text-[#b3b3b3]">
+                        <div
+                          key={`${eventsQuery.dataUpdatedAt}:${unreachableNames.join(",")}`}
+                          role="status"
+                          aria-atomic="true"
+                        >
+                          {(partialBanner || disclosureLines.length > 0) && (
+                            <>
+                              <p className="font-bold text-white">
+                                {provisionalCount ? "Some shows may be missing" : (partialBanner ?? "Some shows may be missing")}
+                              </p>
+                              {disclosureLines.map((line) => (
+                                <p key={line}>{line}</p>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={refresh}
+                                disabled={eventsQuery.isFetching}
+                                aria-busy={eventsQuery.isFetching}
+                                className="mt-2 rounded-full border border-[#727272] px-4 py-1.5 text-xs font-bold text-white transition hover:border-white disabled:opacity-50"
+                              >
+                                Try again
+                              </button>
+                            </>
+                          )}
+                          {disclosure.footnotes.map((line) => (
+                            <p key={line}>{line}</p>
+                          ))}
+                        </div>
+                        {sourceStatusDetail()}
+                      </div>
+                    )}
+                    <div
+                      className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${loading.dimGrid ? "opacity-60" : ""}`}
+                    >
+                      {events.slice(0, visibleCount).map((e) => (
+                        <EventCard
+                          key={e.id}
+                          event={e}
+                          imageMap={imageMap}
+                          genre={anyProviderOn(providersSeen) ? genreMap[e.artist] : undefined} artwork={anyProviderOn(providersSeen) ? metaArtMap[e.artist] : undefined} providers={providersSeen}
+                          anchorLabel={place.label}
+                          venueMatch={
+                            queryApplied &&
+                            artistMatchTier(e, effectiveQuery) === 2
+                          }
+                          saved={isSavedEvent(e)}
+                          loading={cardLoadingId === e.id}
+                          playingThis={Boolean(
+                            nowPlaying?.event.id === e.id &&
+                              nowPlaying.label === `${e.artist} sampler` &&
+                              nowPlaying.playing,
+                          )}
+                          onPlay={() => playCard(e)}
+                          onOpen={() => setOpenEvent(e)}
+                          onToggleSaved={() => toggleSaved.mutate(e)}
+                        />
+                      ))}
+                    </div>
+                    {events.length > visibleCount && (
+                      <div className="mt-6 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount((c) => c + 36)}
+                          className="rounded-full border border-[#727272] px-6 py-2.5 text-sm font-bold transition hover:border-white"
+                        >
+                          Show more shows ({events.length - visibleCount} left)
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <footer className="mt-10 border-t border-[#2a2a2a] pt-4 pb-2 text-xs leading-relaxed text-[#8a8a8a]">
+                {isMobile && !provisionalCount && events.length > 0 && (
+                  <p className="mb-1">
+                    {loading.countText ?? countLine}
+                    {!loading.suppressCityClaims && header.throughEligible && events.length > 0
+                      ? ` · through ${fmtDate(events.reduce((m, e) => (e.date > m ? e.date : m), events[0]?.date ?? ""))}`
+                      : ""}
+                    {!loading.suppressCityClaims ? header.sourcesLine : ""}
+                    {!loading.suppressCityClaims && !disclosure.hasBanner ? header.floorClause : ""}
+                  </p>
+                )}
+                <p>
+                  Show, artist, and ticket information comes from third-party sources (Songkick,
+                  Ticketmaster, Eventbrite, StubHub, JamBase, Dice; listed prices via Dice,
+                  lowest resale prices via Vivid Seats
+                  {providerCopy(providersSeen).homeFooter
+                    ? `; ${providerCopy(providersSeen).homeFooter}`
+                    : ""}
+                  ) and may change. Confirm date, price, and availability
+                  on the seller's site before buying. Encore is not affiliated with Spotify,
+                  artists, venues, or ticket sellers.
+                  {!loading.suppressCityClaims && eventsQuery.data?.fetchedAt
+                    ? ` Listings as of ${fmtAsOf(eventsQuery.data.fetchedAt) ?? "Invalid Date"}.`
+                    : ""}
+                </p>
+                <p className="mt-1">Location search © OpenStreetMap contributors.</p>
+                <p className="mt-1">Encore · build {ENCORE_BUILD}</p>
+                {eventsQuery.data ? (
+                  /^encore-\d{8}-[0-9a-f]{12}$/.test(eventsQuery.data.buildId ?? "") ? (
+                    eventsQuery.data.buildId !== ENCORE_BUILD ? (
+                      <p className="mt-1">Server build {eventsQuery.data.buildId} differs — reload to update.</p>
+                    ) : null
+                  ) : (
+                    <p className="mt-1">Server build unknown — reload to update.</p>
+                  )
+                ) : null}
+              </footer>
+            </section>
+          )}
+        </div>
+      </main>
+
+      {/* Docked native player: artwork + transport for previews, official
+          embed for SoundCloud/Bandcamp full tracks. Sound stays on-site. */}
+      <audio
+        ref={audioRef}
+        preload="none"
+        onPlaying={() => {
+          setNowPlaying((np) =>
+            np && !np.tracks[np.index]?.embedUrl ? { ...np, playing: true } : np,
+          );
+          // A stale "Buffering…" beside a Playing state word contradicts
+          // itself (and costs a stack row); real playback clears it.
+          setPlayerNote((note) => (note === "Buffering…" ? null : note));
+        }}
+        onWaiting={() => setPlayerNote("Buffering…")}
+        onEnded={() => advance(1)}
+        onError={handleAudioError}
+        onTimeUpdate={(e) => {
+          const a = e.currentTarget;
+          setProgress({
+            current: a.currentTime,
+            duration: Number.isFinite(a.duration) && a.duration > 0 ? a.duration : 30,
+          });
+        }}
+        onPause={() =>
+          setNowPlaying((np) =>
+            np && !np.tracks[np.index]?.embedUrl && np.playing
+              ? { ...np, playing: false }
+              : np,
+          )
+        }
+      />
+      {toast && (
+        <div
+          role="status"
+          style={{
+            bottom: dockOpen
+              ? "calc(var(--encore-stack-h) + var(--encore-dock-h) + 24px)"
+              : "calc(var(--encore-stack-h) + 12px)",
+          }}
+          className="fixed right-2 z-50 flex w-[min(22rem,calc(100vw-1rem))] items-center gap-2 rounded-xl bg-[#282828] px-4 py-3 text-sm shadow-2xl ring-1 ring-white/15 md:right-4"
+        >
+          <p className="min-w-0 flex-1">{toast}</p>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] hover:text-white"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {dockOpen && nowPlaying && currentTrack && (
+      <div
+        ref={dockRef}
+        style={{ bottom: "calc(var(--encore-stack-h) + var(--encore-dock-gap))" }}
+        className="fixed right-2 z-40 w-[min(22rem,calc(100vw-1rem))] overflow-hidden rounded-xl bg-[#181818] shadow-2xl ring-1 ring-white/10 md:right-4"
+      >
+        {nowPlaying.playing ? (
+          <iframe
+            key={currentTrack.key}
+            title={`${currentTrack.title} by ${currentTrack.artist} on ${currentTrack.source}`}
+            src={currentTrack.embedUrl ?? undefined}
+            allow="autoplay; encrypted-media"
+            className={`w-full border-0 ${isProviderSource(currentTrack.source, "bandcamp") ? "h-[120px]" : "h-[166px]"}`}
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={togglePlayPause}
+            className="flex h-[120px] w-full flex-col items-center justify-center gap-2 bg-[#1f1f1f] text-sm font-bold"
+          >
+            <Play size={28} fill="currentColor" className="text-[#1db954]" />
+            Play full track on {currentTrack.source}
+          </button>
+        )}
+        {nowPlaying.playing && (
+          <p className="px-3 py-2 text-xs text-[#b3b3b3]">
+            {currentTrack.source} player — tap play inside it if it doesn't start
+            (some players need that second tap); use Next when it finishes.
+          </p>
+        )}
+      </div>
+      )}
+
+      <div ref={stackRef} className="fixed inset-x-0 bottom-0 z-40 bg-black/95 backdrop-blur">
+        {nowPlaying && currentTrack && showTapToPlay && (
+          <button
+            type="button"
+            onClick={() => {
+              const audio = audioRef.current;
+              if (audio) {
+                if (!audio.src && currentTrack.audioUrl) audio.src = currentTrack.audioUrl;
+                void audio.play().catch(() => {
+                  setPlayerNote("Still couldn't start — tap another track.");
+                  setShowTapToPlay(true);
+                });
+              }
+              setShowTapToPlay(false);
+            }}
+            className="flex w-full items-center justify-center gap-2 bg-[#1db954] px-4 py-3 text-sm font-bold text-black transition hover:bg-[#1ed760]"
+          >
+            <Play size={17} fill="currentColor" /> Tap to play
+          </button>
+        )}
+        {nowPlaying && currentTrack && playerNote && (
+          <p className="px-3 pt-1.5 text-xs text-[#b3b3b3] sm:px-4">{playerNote}</p>
+        )}
+        {nowPlaying && currentTrack && !currentTrack.embedUrl && (
+          <div className="flex min-h-[25px] items-center gap-2 px-3 sm:px-4">
+            <span className="text-[11px] text-[#b3b3b3] tabular-nums">
+              {Math.floor(progress.current / 60)}:
+              {String(Math.floor(progress.current % 60)).padStart(2, "0")}
+            </span>
+            <input
+              type="range"
+              aria-label="Seek"
+              aria-valuetext={`${Math.floor(progress.current / 60)}:${String(Math.floor(progress.current % 60)).padStart(2, "0")} of ${Math.floor(progress.duration / 60)}:${String(Math.floor(progress.duration % 60)).padStart(2, "0")}`}
+              min={0}
+              disabled={progress.duration <= 0}
+              max={Math.max(1, Math.floor(progress.duration))}
+              value={Math.floor(progress.current)}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (audioRef.current) audioRef.current.currentTime = v;
+                setProgress((p) => ({ ...p, current: v }));
+              }}
+              style={
+                {
+                  "--seek-pct": `${progress.duration > 0 ? Math.min(100, Math.max(0, (progress.current / progress.duration) * 100)) : 0}%`,
+                } as CSSProperties
+              }
+              className="tap tap-seek h-11 flex-1 disabled:opacity-40"
+            />
+            <span className="text-[11px] text-[#b3b3b3] tabular-nums">
+              {Math.floor(progress.duration / 60)}:
+              {String(Math.floor(progress.duration % 60)).padStart(2, "0")}
+            </span>
+          </div>
+        )}
+        {nowPlaying && currentTrack && (
+        <div className="flex items-center gap-3 px-3 py-1 sm:px-4">
+          {nowPlaying && currentTrack ? (
+            <>
+              {currentTrack.artwork && !dockArtBroken ? (
+                <img
+                  src={currentTrack.artwork}
+                  alt=""
+                  className="h-12 w-12 shrink-0 rounded object-cover"
+                  onError={() => setDockArtBroken(true)}
+                />
+              ) : (
+                <Cover event={nowPlaying.event} imageMap={imageMap} size={48} />
+              )}
+              <button
+                type="button"
+                onClick={() => setOpenEvent(nowPlaying.event)}
+                className="min-w-0 flex-1 text-left"
+                aria-label={`Open ${nowPlaying.event.name}`}
+              >
+                <span className="block truncate text-sm font-medium">
+                  {currentTrack.title}
+                </span>
+                <span className="block truncate text-xs text-[#b3b3b3]">
+                  {currentTrack.artist} · {nowPlaying.index + 1} of{" "}
+                  {nowPlaying.tracks.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => stepTrack(-1)}
+                disabled={nowPlaying.index === 0}
+                aria-label="Previous track"
+                className="hidden h-10 w-10 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white disabled:opacity-30 sm:flex"
+              >
+                <SkipBack size={20} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                onClick={togglePlayPause}
+                aria-label={nowPlaying.playing ? "Pause" : "Play"}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white text-black transition hover:scale-105"
+              >
+                {nowPlaying.playing ? (
+                  <Pause size={20} fill="currentColor" />
+                ) : (
+                  <Play size={20} fill="currentColor" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => stepTrack(1)}
+                disabled={nowPlaying.index >= nowPlaying.tracks.length - 1}
+                aria-label="Next track"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white disabled:opacity-30"
+              >
+                <SkipForward size={20} fill="currentColor" />
+              </button>
+              <button
+                type="button"
+                onClick={stopPlayback}
+                aria-label="Stop playback"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
+              >
+                <X size={19} />
+              </button>
+            </>
+          ) : (
+            null
+          )}
+        </div>
+        )}
+        {nowPlaying && currentTrack && (
+          <p className="flex flex-wrap items-center gap-x-2 px-3 text-xs text-[#b3b3b3] sm:px-4">
+            <span className="shrink-0 font-bold whitespace-nowrap text-white">
+              {nowPlaying.playing ? "Playing" : "Paused"}
+            </span>
+            <span className="shrink-0 whitespace-nowrap">
+              {sourceLabel(currentTrack)}
+            </span>
+            <span className="min-w-0 flex-1" />
+            <a
+              href={currentTrack.pageUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="-mr-2 inline-flex min-h-8 shrink-0 items-center px-2 font-bold text-white underline underline-offset-4"
+            >
+              {currentTrack.source} ↗
+            </a>
+          </p>
+        )}
+        <nav
+          aria-label="Main"
+          className="grid grid-cols-3 border-t border-[#1f1f1f] pb-safe md:hidden"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setView("home");
+              setOpenEvent(null);
+              setSearchOpen(false);
+              setArtistInput("");
+            }}
+            aria-current={view === "home" && !openEvent && !searchOpen ? "page" : undefined}
+            className={`flex min-h-11 flex-col items-center gap-0.5 py-2 text-[11px] font-bold ${view === "home" && !openEvent && !searchOpen ? "text-white" : "text-[#b3b3b3]"}`}
+          >
+            <Home size={22} /> Home
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setView("home");
+              setOpenEvent(null);
+              setSearchOpen(true);
+              setTimeout(() => artistSearchRef.current?.focus(), 50);
+            }}
+            aria-current={searchOpen && !openEvent ? "page" : undefined}
+            className={`flex min-h-11 flex-col items-center gap-0.5 py-2 text-[11px] font-bold ${searchOpen && !openEvent ? "text-white" : "text-[#b3b3b3]"}`}
+          >
+            <Search size={22} /> Search
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setView("saved");
+              setOpenEvent(null);
+              setSearchOpen(false);
+            }}
+            aria-current={view === "saved" ? "page" : undefined}
+            className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-bold ${view === "saved" ? "text-white" : "text-[#b3b3b3]"}`}
+          >
+            <Library size={22} /> Saved Shows
+          </button>
+        </nav>
+        <div className="hidden pb-safe md:block" />
+      </div>
+
+      {locationOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-3 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose location"
+          onClick={() => setLocationOpen(false)}
+        >
+          <div
+            className="cs-fade-in w-full max-w-md rounded-xl bg-[#282828] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between">
+              <h2 className="text-xl font-bold">Where are you?</h2>
+              <button
+                type="button"
+                aria-label="Close location search"
+                onClick={() => setLocationOpen(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[#b3b3b3] transition hover:bg-[#3e3e3e] hover:text-white"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <p className="mt-1 text-sm text-[#b3b3b3]">
+              Search any US city or ZIP. Location is optional — without it we show{" "}
+              {DEFAULT_PLACE.label}. "Use my location" sends only city-level
+              coordinates (rounded to ~1 km), never stored.
+            </p>
+            <form
+              className="mt-4 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!locationInput.trim()) {
+                  setLocationError("Type a city or ZIP first — like “Chicago, IL” or “60614”.");
+                  return;
+                }
+                geocodeMutation.mutate(locationInput.trim());
+              }}
+            >
+              <label className="flex flex-1 items-center gap-2 rounded-full bg-[#3e3e3e] px-4 py-2 ring-1 ring-transparent focus-within:ring-white/50">
+                <Search size={18} className="shrink-0 text-[#b3b3b3]" />
+                <span className="sr-only">City or ZIP code</span>
+                <input
+                  name="query"
+                  type="text"
+                  autoComplete="off"
+                  aria-label="City or ZIP code"
+                  value={locationInput}
+                  onChange={(e) => setLocationInput(e.target.value)}
+                  placeholder="City, state or ZIP"
+                  className="w-full bg-transparent text-sm outline-none placeholder:text-[#b3b3b3]"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={geocodeMutation.isPending}
+                className="rounded-full bg-[#1db954] px-5 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+              >
+                {geocodeMutation.isPending ? "Searching…" : "Search"}
+              </button>
+            </form>
+            <p className="mt-2 text-xs leading-relaxed text-[#b3b3b3]">{placeNote}</p>
+            {locationError && (
+              <p className="mt-2 text-sm text-[#f15e6c]" role="alert">
+                {locationError}
+              </p>
+            )}
+            {locationCandidates.length > 1 && (
+              <div className="mt-3">
+                <p className="text-sm text-[#b3b3b3]">A few places match — which one?</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {locationCandidates.map((c) => (
+                    <button
+                      key={c.label}
+                      type="button"
+                      onClick={() => applyPlace(c, `Showing shows near ${c.label}`)}
+                      className="rounded-full bg-[#3e3e3e] px-3 py-1.5 text-sm font-medium transition hover:bg-[#4a4a4a]"
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={useMyLocation}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-full border border-[#727272] px-5 py-2.5 text-sm font-bold transition hover:border-white"
+            >
+              <Navigation size={16} className="text-[#1db954]" /> Use my location
+            </button>
+            <p className="mt-4 text-xs font-bold tracking-wide text-[#b3b3b3] uppercase">
+              Popular cities
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {QUICK_CITIES.map((city) => (
+                <button
+                  key={city}
+                  type="button"
+                  onClick={() => geocodeMutation.mutate(city)}
+                  className={`rounded-full px-3 py-1.5 text-sm font-medium transition ${place.label === city ? "bg-white text-black" : "bg-[#3e3e3e] hover:bg-[#4a4a4a]"}`}
+                >
+                  {city}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={`min-h-11 shrink-0 rounded-full px-3.5 py-2 text-sm font-medium whitespace-nowrap transition ${active ? "bg-white text-black" : "bg-white/10 text-white hover:bg-white/20"}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+// Photo chain: verified dynamic photo -> listing art -> iTunes album
+// art -> poster fallback. A broken/blank image can never show: every
+// failure advances the chain.
+function Cover({
+  event,
+  imageMap,
+  size,
+  fallback,
+}: {
+  event: ConcertEvent;
+  imageMap: Record<string, string>;
+  size?: number;
+  fallback?: string;
+}) {
+  const candidates = (
+    event.isFestival
+      ? [event.image, fallback, imageMap[event.artist]]
+      : [imageMap[event.artist], event.image, fallback]
+  ).filter(
+    (u, i, arr): u is string => Boolean(u) && arr.indexOf(u) === i,
+  );
+  const [failed, setFailed] = useState(0);
+  useEffect(() => setFailed(0), [event.id, candidates.length]);
+  const src = candidates[failed];
+  const style = size ? { width: size, height: size } : undefined;
+  if (src) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        style={style}
+        className={`${size ? "shrink-0 rounded" : "aspect-square w-full rounded-md"} object-cover shadow-lg`}
+        onError={() => setFailed((f) => f + 1)}
+        onLoad={(e) => {
+          // 1x1/tracking-pixel placeholders load "successfully" —
+          // advance the chain instead of showing a blank box. (The
+          // 135B Songkick white avatar is 300x300 and is NOT caught
+          // here; the server byte-gates that shape before serving.)
+          const img = e.currentTarget;
+          if (img.naturalWidth <= 2 || img.naturalHeight <= 2) {
+            setFailed((f) => f + 1);
+          }
+        }}
+      />
+    );
+  }
+  return (
+    <div
+      aria-hidden
+      style={style}
+      className={`${size ? "shrink-0 overflow-hidden rounded" : "aspect-square w-full overflow-hidden rounded-md"} shadow-lg`}
+    >
+      <PosterFallback name={event.artist} small={Boolean(size)} />
+    </div>
+  );
+}
+
+function ArtistAvatar({ artist, imageMap }: { artist: string; imageMap: Record<string, string> }) {
+  const [broken, setBroken] = useState(false);
+  const src = imageMap[artist];
+  if (src && !broken) {
+    return (
+      <img
+        src={src}
+        alt=""
+        loading="lazy"
+        className="h-8 w-8 shrink-0 rounded-full object-cover"
+        onError={() => setBroken(true)}
+        onLoad={(e) => {
+          // Same 1x1-placeholder guard as Cover.
+          const img = e.currentTarget;
+          if (img.naturalWidth <= 2 || img.naturalHeight <= 2) setBroken(true);
+        }}
+      />
+    );
+  }
+  return (
+    <span aria-hidden className="block h-8 w-8 shrink-0 overflow-hidden rounded-full">
+      <PosterFallback name={artist} small />
+    </span>
+  );
+}
+
+function EventCard({
+  event,
+  imageMap,
+  genre,
+  artwork,
+  providers,
+  saved,
+  loading,
+  playingThis,
+  onPlay,
+  onOpen,
+  onToggleSaved,
+  venueMatch = false,
+  anchorLabel,
+}: {
+  event: ConcertEvent;
+  venueMatch?: boolean;
+  anchorLabel?: string;
+  imageMap: Record<string, string>;
+  genre?: string;
+  artwork?: string;
+  providers?: ProviderFlags | null;
+  saved: boolean;
+  loading: boolean;
+  playingThis: boolean;
+  onPlay: () => void;
+  onOpen: () => void;
+  onToggleSaved: () => void;
+}) {
+  const time = fmtTime(event.time);
+  const lineupCount = event.artists?.length ?? 0;
+  // All-off/unknown: no green promise that can only toast. Loading and
+  // playing keep the FAB — it is the cancel/pause control then.
+  const showPlayFab = anyProviderOn(providers) || loading || playingThis;
+  return (
+    <article className="group relative rounded-lg bg-[#181818] p-3 transition hover:bg-[#282828]">
+      <div className="relative">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-label={`Open ${event.name} at ${venueLabel(event)} on ${fmtDate(event.date)}`}
+          className="block w-full text-left"
+        >
+          <Cover event={event} imageMap={imageMap} fallback={artwork} />
+        </button>
+        {showPlayFab && (
+        <button
+          type="button"
+          onClick={onPlay}
+          aria-label={
+            loading
+              ? `Loading ${event.name} — tap to cancel`
+              : playingThis
+                ? `Pause ${event.name}`
+                : providerCopy(providers ?? null).playAria(
+                    event.isFestival
+                      ? `Play ${event.name} Lineup Mix`
+                      : `Play ${event.artist} sampler`,
+                  )
+          }
+          aria-busy={loading}
+          className="absolute right-2 bottom-2 flex h-11 w-11 items-center justify-center rounded-full bg-[#1db954] text-black shadow-xl transition hover:scale-105 hover:bg-[#1ed760]"
+        >
+          {loading ? (
+            <Disc3 size={20} className="animate-spin" />
+          ) : playingThis ? (
+            <Pause size={20} fill="currentColor" />
+          ) : (
+            <Play size={20} fill="currentColor" />
+          )}
+        </button>
+        )}
+        <button
+          type="button"
+          onClick={onToggleSaved}
+          aria-label={saved ? `Remove ${event.artist} from Saved Shows` : `Save ${event.artist} to Saved Shows`}
+          aria-pressed={saved}
+          className="absolute top-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 backdrop-blur transition hover:scale-105"
+        >
+          <Heart
+            size={18}
+            className={saved ? "text-[#1db954]" : "text-white"}
+            fill={saved ? "currentColor" : "none"}
+          />
+        </button>
+        {event.soldOut ? (
+          <span className="absolute top-2 left-2 rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-black">
+            SOLD OUT
+          </span>
+        ) : event.isFestival ? (
+          <span className="absolute top-2 left-2 rounded-full bg-[#1db954] px-2 py-0.5 text-[11px] font-bold text-black">
+            FESTIVAL
+          </span>
+        ) : null}
+      </div>
+      <button type="button" onClick={onOpen} className="mt-3 block w-full text-left">
+        <span className="line-clamp-2 font-bold">{event.name}</span>
+        <span className="mt-1 block text-sm font-medium text-[#e5e5e5]">
+          {event.date === isoOf(new Date()) ? "Tonight" : fmtDate(event.date)}
+          {event.endDate ? ` – ${fmtDate(event.endDate)}` : ""}
+          {time ? ` · ${time}` : ""}
+        </span>
+        <span className="line-clamp-2 block text-sm text-[#b3b3b3]">
+          {placeLabel(event)}
+          {distanceBadge(event.distanceMiles, anchorLabel)
+            ? ` · ${distanceBadge(event.distanceMiles, anchorLabel)}`
+            : ""}
+        </span>
+        {venueMatch && (
+          <span className="mt-1 mr-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[#e5e5e5]">
+            Venue match
+          </span>
+        )}
+        {genre && !event.isFestival && (
+          <span className="mt-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[#e5e5e5]">
+            {genre}
+          </span>
+        )}
+        {event.isFestival && (event.lineupCount ?? lineupCount) >= 2 ? (
+          <span className="mt-0.5 block truncate text-xs text-[#b3b3b3]">
+            {event.lineupCount ?? lineupCount} acts listed
+            {(event.artists ?? []).length > 0
+              ? ` · ${(event.artists ?? []).slice(0, 2).join(", ")}…`
+              : ""}
+          </span>
+        ) : lineupCount >= 2 ? (
+          <span className="mt-0.5 block truncate text-xs text-[#b3b3b3]">
+            with {(event.artists ?? []).slice(1, 4).join(", ")}
+            {lineupCount > 4 ? ` +${lineupCount - 4} more` : ""}
+          </span>
+        ) : null}
+        <span className="mt-1.5 block text-sm">
+          {priceLabel(event) ? (
+            <span className="font-bold text-white">{priceLabel(event)}</span>
+          ) : (
+            <span className="text-[#8a8a8a]">Price not listed</span>
+          )}
+        </span>
+      </button>
+    </article>
+  );
+}
+
+function TrackRow({
+  track,
+  position,
+  isCurrent,
+  isPlaying,
+  onPlay,
+}: {
+  track: Track;
+  position: number;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  onPlay: () => void;
+}) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <li>
+      <div
+        className={`group flex items-center gap-3 rounded-md px-2 py-2 transition hover:bg-white/10 ${isCurrent ? "bg-white/10" : ""}`}
+      >
+        <button
+          type="button"
+          onClick={onPlay}
+          aria-label={
+            isCurrent && isPlaying
+              ? `Pause ${track.title} by ${track.artist}`
+              : `Play ${track.title} by ${track.artist} (${sourceLabel(track)})`
+          }
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <span className="w-6 shrink-0 text-center text-sm text-[#b3b3b3]">
+            {isCurrent && isPlaying ? (
+              <span className="flex h-4 items-end justify-center gap-[2px]" aria-hidden>
+                {[0, 1, 2].map((b) => (
+                  <span
+                    key={b}
+                    className="cs-eq-bar w-[3px] rounded bg-[#1db954]"
+                    style={{ height: 14, animationDelay: `${b * 0.18}s` }}
+                  />
+                ))}
+              </span>
+            ) : isCurrent ? (
+              <Pause size={15} className="mx-auto text-[#1ed760]" fill="currentColor" />
+            ) : (
+              position
+            )}
+          </span>
+          {track.artwork && !broken ? (
+            <img
+              src={track.artwork}
+              alt=""
+              loading="lazy"
+              className="h-11 w-11 shrink-0 rounded object-cover"
+              onError={() => setBroken(true)}
+            />
+          ) : (
+            <span aria-hidden className="block h-11 w-11 shrink-0 overflow-hidden rounded">
+              <PosterFallback name={track.artist} small />
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate font-medium ${isCurrent ? "text-[#1ed760]" : ""}`}>
+              {track.title}
+            </span>
+            <span className="block truncate text-sm text-[#b3b3b3]">
+              {track.artist}
+              {track.album ? ` · ${track.album}` : ""} · {sourceLabel(track)}
+            </span>
+          </span>
+          <span className="shrink-0 text-sm text-[#b3b3b3]">
+            {track.kind === "preview" ? "0:30" : fmtDuration(track.durationSec)}
+          </span>
+        </button>
+      </div>
+    </li>
+  );
+}
+
+function ArtistSection({
+  artist,
+  billingIndex,
+  prefetched,
+  imageMap,
+  event,
+  nowPlaying,
+  onPlayTracks,
+  onTogglePlayPause,
+  sectionRef,
+  providers,
+  onProvidersSeen,
+  lineupPending,
+  onTimeoutRecovered,
+}: {
+  artist: string;
+  billingIndex: number;
+  prefetched?: LineupResult;
+  imageMap: Record<string, string>;
+  event: ConcertEvent;
+  nowPlaying: NowPlaying | null;
+  onPlayTracks: (event: ConcertEvent, tracks: Track[], index: number, label: string) => void;
+  onTogglePlayPause: () => void;
+  sectionRef?: (el: HTMLElement | null) => void;
+  providers?: ProviderFlags | null;
+  onProvidersSeen?: (providers: unknown) => void;
+  // True only while this artist is in the sampled mix and the lineup
+  // call is still in flight: wait for its verdict instead of firing a
+  // duplicate standalone fetch alongside the lineup pool.
+  lineupPending?: boolean;
+  onTimeoutRecovered?: (
+    artist: string,
+    data: ApiResponse<typeof api, "getArtistAudio">,
+  ) => void;
+}) {
+  const [expanded, setExpanded] = useState(billingIndex < 3);
+  const needsFetch = !prefetched || isUnknownResult(prefetched);
+  const query = useQuery({
+    queryKey: ["audio", artist],
+    queryFn: () => api.getArtistAudio({ artist }),
+    enabled: expanded && needsFetch && !lineupPending,
+    // Empty-with-unavailable-legs is unknown, not checked-empty:
+    // don't cache it as settled (collapse/re-expand must retry).
+    staleTime: (q) => {
+      const d = q.state.data;
+      return d && d.tracks.length === 0 && (d.sourcesUnavailable?.length ?? 0) > 0
+        ? 0
+        : 5 * 60_000;
+    },
+  });
+  const recoveredRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!prefetched || !isUnknownResult(prefetched) || !query.data) return;
+    const key = `${artist}:${query.dataUpdatedAt}`;
+    if (recoveredRef.current === key) return;
+    recoveredRef.current = key;
+    onTimeoutRecovered?.(artist, query.data);
+  }, [artist, onTimeoutRecovered, prefetched?.status, query.data, query.dataUpdatedAt]);
+  const items: AudioItem[] =
+    prefetched && !isUnknownResult(prefetched) ? prefetched.tracks : (query.data?.tracks ?? []);
+  const sectionProviders =
+    prefetched?.providers ?? query.data?.providers ?? providers ?? null;
+  useEffect(() => {
+    if (sectionProviders) onProvidersSeen?.(sectionProviders);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sectionProviders]);
+  // Genre is provider-derived metadata: only under a known-on provider.
+  const genre = sectionProviders?.itunes
+    ? (prefetched?.genre ?? query.data?.info?.genre ?? null)
+    : null;
+  const tracks: Track[] = playableTracks(
+    items.map((t) => toTrack(t, artist, billingIndex)),
+    sectionProviders,
+  );
+  const emptyInfo = {
+    providers: sectionProviders,
+    sourcesChecked: prefetched?.sourcesChecked ?? query.data?.sourcesChecked,
+    sourcesUnavailable: prefetched?.sourcesUnavailable ?? query.data?.sourcesUnavailable,
+  };
+  const label = `${artist} sampler`;
+  const isThisQueue = nowPlaying?.event.id === event.id && nowPlaying.label === label;
+
+  return (
+    <section ref={sectionRef} className="scroll-mt-6 border-t border-[#2a2a2a] py-3">
+      <div className="flex items-center gap-3">
+        <ArtistAvatar artist={artist} imageMap={imageMap} />
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          <span className="truncate font-bold">{artist}</span>
+          {genre && (
+            <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[#e5e5e5]">
+              {genre}
+            </span>
+          )}
+          {!expanded && prefetched && isUnknownResult(prefetched) && (
+            <span className="shrink-0 rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[#b3b3b3]">
+              didn't load — tap to retry
+            </span>
+          )}
+          <ChevronDown
+            size={17}
+            className={`shrink-0 text-[#b3b3b3] transition ${expanded ? "rotate-180" : ""}`}
+          />
+        </button>
+        {tracks.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              isThisQueue ? onTogglePlayPause() : onPlayTracks(event, tracks, 0, label)
+            }
+            aria-label={
+              isThisQueue && nowPlaying.playing ? `Pause ${artist} sampler` : `Play ${artist} sampler`
+            }
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black transition hover:scale-105 hover:bg-[#1ed760]"
+          >
+            {isThisQueue && nowPlaying.playing ? (
+              <Pause size={17} fill="currentColor" />
+            ) : (
+              <Play size={17} fill="currentColor" />
+            )}
+          </button>
+        )}
+      </div>
+      {expanded && (
+        <div className="mt-2">
+          {needsFetch && query.isPending && providerCopy(sectionProviders).capability !== "off" ? (
+            <p role="status" className="flex items-center gap-2 px-2 py-2 text-sm text-[#b3b3b3]">
+              <Disc3 size={16} className="animate-spin text-[#1db954]" /> Finding {artist}'s
+              music…
+            </p>
+          ) : tracks.length === 0 ? (
+            <div className="px-2 py-2 text-sm text-[#b3b3b3]">
+              <p>{providerCopy(sectionProviders).emptyFor(artist, emptyInfo)}</p>
+              {((prefetched && isUnknownResult(prefetched)) ||
+                (query.data?.sourcesUnavailable?.length ?? 0) > 0) && (
+                <button
+                  type="button"
+                  onClick={() => void query.refetch()}
+                  disabled={query.isFetching}
+                  className="mt-2 rounded-full bg-white px-4 py-1.5 text-sm font-bold text-black transition hover:scale-[1.03] disabled:opacity-50"
+                >
+                  {query.isFetching ? "Retrying…" : "Try again"}
+                </button>
+              )}
+            </div>
+          ) : (
+            <ol>
+              {tracks.map((t, i) => (
+                <TrackRow
+                  key={t.key}
+                  track={t}
+                  position={i + 1}
+                  isCurrent={
+                    isThisQueue && nowPlaying.tracks[nowPlaying.index]?.key === t.key
+                  }
+                  isPlaying={Boolean(isThisQueue && nowPlaying.playing)}
+                  onPlay={() =>
+                    isThisQueue && nowPlaying.tracks[nowPlaying.index]?.key === t.key
+                      ? onTogglePlayPause()
+                      : onPlayTracks(event, tracks, i, label)
+                  }
+                />
+              ))}
+            </ol>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EventDetail({
+  event,
+  imageMap,
+  saved,
+  onBack,
+  onToggleSaved,
+  onPlayTracks,
+  nowPlaying,
+  onTogglePlayPause,
+  providers,
+  onProvidersSeen,
+  anchorLabel,
+}: {
+  event: ConcertEvent;
+  anchorLabel?: string;
+  imageMap: Record<string, string>;
+  saved: boolean;
+  onBack: () => void;
+  onToggleSaved: () => void;
+  onPlayTracks: (event: ConcertEvent, tracks: Track[], index: number, label: string) => void;
+  nowPlaying: NowPlaying | null;
+  onTogglePlayPause: () => void;
+  providers?: ProviderFlags | null;
+  onProvidersSeen?: (providers: unknown) => void;
+}) {
+  const [lineupOverride, setLineupOverride] = useState<{
+    artists: string[];
+    lineupStatus: ConcertEvent["lineupStatus"];
+    lineupSources: ConcertEvent["lineupSources"];
+    lineupCount: number | null;
+  } | null>(null);
+  const [billRequested, setBillRequested] = useState(false);
+  const [shuffleOn, setShuffleOn] = useState(false);
+  const [shuffleSeed, setShuffleSeed] = useState(1);
+  const sectionRefs = useRef(new Map<string, HTMLElement>());
+  const queryClient = useQueryClient();
+
+  useEffect(() => {
+    setLineupOverride(null);
+    setBillRequested(false);
+    setShuffleOn(false);
+  }, [event.id]);
+
+  const artists =
+    lineupOverride?.artists ??
+    (event.artists && event.artists.length > 0 ? event.artists : [event.artist]);
+  const lineupStatus = lineupOverride?.lineupStatus ?? event.lineupStatus;
+  const lineupSources = lineupOverride?.lineupSources ?? event.lineupSources ?? [];
+  const multiArtist = artists.length >= 2;
+
+  // Festivals with only a headliner in the metro listing: check the
+  // event's own page for the structured bill. Concerts wait for the tap.
+  // Dice included: /api/lineup supports dice.fm page-props bills
+  // (zz-api-lineup-spec-1715 §10.1); Eventbrite/StubHub stay
+  // unsupported server-side, so never ask for them.
+  const canFetchBill = ["Songkick", "JamBase", "Ticketmaster", "Dice"].includes(event.source);
+  const billQuery = useQuery({
+    queryKey: ["lineup", event.url],
+    queryFn: () =>
+      api.getLineup({
+        url: event.url,
+        source: event.source,
+        name: event.name,
+        venue: event.venue,
+        isFestival: event.isFestival,
+      }),
+    enabled: canFetchBill && !multiArtist && (event.isFestival || billRequested),
+    staleTime: 60 * 60_000,
+  });
+  useEffect(() => {
+    if (billQuery.data && billQuery.data.artists.length >= 2) {
+      setLineupOverride({
+        artists: billQuery.data.artists,
+        lineupStatus: billQuery.data.lineupStatus,
+        lineupSources: billQuery.data.lineupSources,
+        lineupCount: billQuery.data.lineupCount,
+      });
+    }
+  }, [billQuery.data]);
+
+  const mixArtists = sampleMixArtists(artists);
+  // Override count is the pre-cap total (null = source signalled more
+  // acts without counting them, e.g. Dice free-text overflow: fall
+  // back to the named artists, partial copy covers the understatement).
+  const totalActs = lineupOverride
+    ? lineupOverride.lineupCount ?? artists.length
+    : event.lineupCount ?? artists.length;
+  // Honest bill-check state (§8.5): down/timeout/unsupported mean the
+  // full lineup was NOT checked — never present that as headliner-only.
+  // Only status "empty" proves no support acts are listed. The coarse
+  // reason code is never rendered raw.
+  const billUnchecked =
+    billQuery.data?.status === "down" ||
+    billQuery.data?.status === "timeout" ||
+    billQuery.data?.status === "unsupported";
+  const lineupQuery = useQuery({
+    queryKey: ["lineup-audio", event.id, mixArtists.join("|")],
+    queryFn: () => api.getLineupAudio({ artists: mixArtists }),
+    enabled: multiArtist,
+    // A timeout/unavailable entry is unknown, not settled: never serve
+    // it as fresh cache. Settled results keep the 5-minute stale time.
+    staleTime: (query) =>
+      query.state.data?.results.some(isUnknownResult) ? 0 : 5 * 60_000,
+  });
+
+  // Headliner audio + iTunes artist info (genre, albums, links).
+  const audioQuery = useQuery({
+    queryKey: ["audio", event.artist],
+    queryFn: () => api.getArtistAudio({ artist: event.artist }),
+    enabled: !event.isFestival,
+    staleTime: 5 * 60_000,
+  });
+  const info: ArtistInfo | null = audioQuery.data?.info ?? null;
+
+  const vlogsQuery = useQuery({
+    queryKey: ["vlogs", event.name, event.city, event.editionYear, event.state],
+    queryFn: () =>
+      api.getVlogs({
+        festival: event.name,
+        city: event.city,
+        editionYear: event.editionYear ?? Number(event.date.slice(0, 4)),
+        state: event.state,
+      }),
+    enabled: event.isFestival && event.vlogEligible !== false,
+    staleTime: 60 * 60_000,
+  });
+
+  // Dynamic photos for lineup artists (chips/avatars), checked server-side.
+  const [lineupImages, setLineupImages] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!multiArtist) return;
+    const wanted = artists.slice(0, 36).filter((a) => !imageMap[a]);
+    if (wanted.length === 0) return;
+    let cancelled = false;
+    api
+      .getArtistImages({ artists: wanted })
+      .then((res) => {
+        if (cancelled) return;
+        setLineupImages((prev) => {
+          const next = { ...prev };
+          for (const img of res.images) next[img.artist] = img.image;
+          return next;
+        });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event.id, multiArtist, artists.join("|"), providers?.itunes]);
+  const allImages = { ...imageMap, ...lineupImages };
+
+  const results = lineupQuery.data?.results ?? [];
+  const detailProviders =
+    audioQuery.data?.providers ??
+    results.find((r) => r.providers)?.providers ??
+    providers ??
+    null;
+  const copy = providerCopy(detailProviders);
+  useEffect(() => {
+    if (detailProviders) onProvidersSeen?.(detailProviders);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detailProviders]);
+  // Kill clearing (detail): lineup photos may include artwork-leg
+  // entries mixed with Wikipedia ones. On a transition to known-off
+  // for that provider (incl. first sighting), drop them; the image
+  // effect above re-runs on the providers dep and refetches the
+  // still-allowed Wikipedia leg. Transition-only, so a same-value
+  // capability object cannot wipe refetched photos.
+  const detailItunesRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const itunes = detailProviders ? detailProviders.itunes : null;
+    const prev = detailItunesRef.current;
+    detailItunesRef.current = itunes;
+    if (itunes === false && prev !== false) {
+      setLineupImages((prevImages) =>
+        Object.keys(prevImages).length ? {} : prevImages,
+      );
+    }
+  }, [detailProviders]);
+  const mix = useMemo(() => buildLineupMix(results), [results]);
+  const displayMix = useMemo(
+    () => (shuffleOn ? shuffled(mix, shuffleSeed) : mix),
+    [mix, shuffleOn, shuffleSeed],
+  );
+  // A kill (or pending load) that empties the mix also un-shuffles it:
+  // Shuffle is disabled empty, so a stuck shuffleOn would be unfixable.
+  useEffect(() => {
+    if (mix.length === 0 && shuffleOn) setShuffleOn(false);
+  }, [mix.length, shuffleOn]);
+  const mixLabel = "Lineup Mix";
+  const isMixQueue = nowPlaying?.event.id === event.id && nowPlaying.label === mixLabel;
+  const missingArtists = results
+    .filter(
+      (r) =>
+        !isUnknownResult(r) &&
+        playableTracks(
+          r.tracks.filter((t) => t.kind === "preview").map((t) => toTrack(t, r.artist, 0)),
+          r.providers,
+        ).length === 0,
+    )
+    .map((r) => r.artist);
+  const inMixCount = new Set(mix.map((t) => t.artist)).size;
+  const unknownArtists = results
+    .filter(isUnknownResult)
+    .map((r) => r.artist);
+  const anyTimeout = results.some((r) => r.status === "timeout");
+  // A section that recovers an unknown artist merges its result into
+  // the lineup cache so the mix/count heal in place — no lineup
+  // refetch (that would refire the whole 15s fan-out per recovery).
+  const healTimeoutArtist = (
+    artist: string,
+    data: ApiResponse<typeof api, "getArtistAudio">,
+  ) => {
+    if (data.tracks.length === 0 && (data.sourcesUnavailable?.length ?? 0) > 0) return;
+    queryClient.setQueryData<ApiResponse<typeof api, "getLineupAudio">>(
+      ["lineup-audio", event.id, mixArtists.join("|")],
+      (old) =>
+        !old || !old.results.some((r) => r.artist === artist && isUnknownResult(r))
+          ? old
+          : {
+              results: old.results.map((r) =>
+                r.artist === artist
+                  ? {
+                      ...r,
+                      tracks: data.tracks,
+                      status: data.tracks.length > 0 ? ("ok" as const) : ("empty" as const),
+                      genre: data.info?.genre ?? null,
+                      artwork: data.info?.artwork ?? null,
+                      providers: data.providers ?? null,
+                      flagsFingerprint: data.flagsFingerprint ?? null,
+                      sourcesChecked: data.sourcesChecked ?? [],
+                      sourcesUnavailable: data.sourcesUnavailable ?? [],
+                    }
+                  : r,
+              ),
+            },
+    );
+  };
+  const anySectionTracks = results.some(
+    (r) =>
+      playableTracks(
+        r.tracks.map((t) => toTrack(t, r.artist, 0)),
+        r.providers,
+      ).length > 0,
+  );
+
+  const singleTracks: Track[] = playableTracks(
+    (audioQuery.data?.tracks ?? []).map((t) => toTrack(t, event.artist, 0)),
+    detailProviders,
+  );
+  const lineupEmptyInfo = {
+    providers: detailProviders,
+    sourcesChecked: results.flatMap((r) => r.sourcesChecked ?? []),
+    sourcesUnavailable: results.flatMap((r) => r.sourcesUnavailable ?? []),
+  };
+  const singleEmptyInfo = {
+    providers: detailProviders,
+    sourcesChecked: audioQuery.data?.sourcesChecked,
+    sourcesUnavailable: audioQuery.data?.sourcesUnavailable,
+  };
+  // Provider-derived artist info (genre/albums/links) renders only
+  // when its provider is known on — cached info must not outlive a kill.
+  const visibleInfo = detailProviders?.itunes ? info : null;
+  const singleLabel = `${event.artist} sampler`;
+  const isSingleQueue = nowPlaying?.event.id === event.id && nowPlaying.label === singleLabel;
+
+  const time = fmtTime(event.time);
+  const sourcesText = lineupSources.length > 0 ? lineupSources.join(" + ") : event.source;
+  // Ticket-link owner can differ from listing source after a merged
+  // festival URL swap; every ticket claim names ticketSource, and a
+  // StubHub ticket link is always labelled resale (space parity).
+  const ticketSource = event.ticketSource ?? event.source;
+  const ticketVia = ticketSource !== event.source
+    ? ticketSource === "StubHub"
+      ? " · resale tickets on StubHub"
+      : ` · tickets on ${ticketSource}`
+    : "";
+  // Facebook Marketplace: outbound peer-to-peer resale *search* only
+  // (encore-marketplace.js) — no listings/prices seen or claimed,
+  // null when name/venue city is missing or placeholder.
+  const marketplace = marketplaceTicketSearch(event);
+
+  return (
+    <section className="cs-fade-in">
+      <div
+        className="px-4 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-6"
+        style={{
+          background: `linear-gradient(180deg, ${gradientFor(event.artist).match(/#[0-9a-f]{6}/i)?.[0] ?? "#535353"}66, transparent)`,
+        }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-black/60 transition hover:bg-black/80"
+            aria-label="Back to shows"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleSaved}
+            aria-pressed={saved}
+            className="flex shrink-0 items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-black/80"
+          >
+            <Heart
+              size={18}
+              className={saved ? "text-[#1db954]" : ""}
+              fill={saved ? "currentColor" : "none"}
+            />
+            {saved ? "Saved" : "Save"}
+          </button>
+        </div>
+        {/* P0-2 (zz-design-verify-2110): sampler rows in the first fold.
+            Mobile hero is one compact row (96px art beside the title),
+            not stacked bands; Albums / maps / genre links / full-bill /
+            lineup rail all move below the track rows. Desktop (sm+)
+            keeps the large hero. */}
+        <div className="mt-3 flex flex-row items-start gap-4 sm:mt-4 sm:items-end sm:gap-5">
+          <div className="w-24 shrink-0 sm:w-52">
+            <Cover event={event} imageMap={allImages} />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold tracking-wide uppercase">
+              {event.isFestival ? "Festival" : "Concert"}
+              {multiArtist ? ` · ${totalActs} acts listed` : ""}
+            </p>
+            <h1 className="mt-1 text-2xl leading-tight font-extrabold tracking-tight break-words sm:text-5xl">
+              {event.name}
+            </h1>
+            <p className="mt-1 text-sm text-[#e5e5e5] sm:mt-2">
+              {fmtDate(event.date)}
+              {event.endDate ? ` – ${fmtDate(event.endDate)}` : ""}
+              {time ? ` · listed time ${time}` : ""} · {placeLabel(event)}
+              {distanceBadge(event.distanceMiles, anchorLabel)
+                ? ` · ${distanceBadge(event.distanceMiles, anchorLabel)}`
+                : ""}
+            </p>
+            <p className="mt-1 text-sm text-[#b3b3b3]">
+              {event.soldOut
+                ? `${priceLabel(event)}${event.price !== null ? "" : " — check for waitlist or resale"} · listed on ${event.source}${ticketVia}`
+                : event.price !== null
+                  ? `Tickets ${priceLabel(event) ?? ""} · listed on ${event.source}${ticketVia}`
+                  : ticketSource === "StubHub" && event.source === "StubHub"
+                    ? "Resale listing on StubHub · price not listed until you open the ticket page"
+                    : `Listed on ${event.source}${ticketVia} · price not listed until you open the ticket page`}
+            </p>
+            {multiArtist && (
+              <p className="mt-1 line-clamp-1 text-sm text-[#b3b3b3] sm:line-clamp-none">
+                {artists.slice(0, 6).join(" · ")}
+                {artists.length > 6 ? ` · +${artists.length - 6} more` : ""}
+              </p>
+            )}
+
+          </div>
+        </div>
+
+        <div className="spotify-scroll -mx-4 mt-3 flex flex-nowrap items-center gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:mt-6 sm:flex-wrap sm:gap-3 sm:px-0 sm:pb-0">
+          <button
+            type="button"
+            disabled={multiArtist ? mix.length === 0 : singleTracks.length === 0}
+            onClick={() => {
+              if (multiArtist) {
+                if (isMixQueue) onTogglePlayPause();
+                else onPlayTracks(event, displayMix, 0, mixLabel);
+              } else if (isSingleQueue) onTogglePlayPause();
+              else onPlayTracks(event, singleTracks, 0, singleLabel);
+            }}
+            aria-label={
+              multiArtist
+                ? isMixQueue && nowPlaying.playing
+                  ? "Pause Lineup Mix"
+                  : "Play Lineup Mix"
+                : isSingleQueue && nowPlaying.playing
+                  ? `Pause ${event.artist} sampler`
+                  : `Play ${event.artist} sampler`
+            }
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black shadow-xl transition hover:scale-105 hover:bg-[#1ed760] disabled:opacity-40 sm:h-14 sm:w-14"
+          >
+            {(multiArtist ? isMixQueue : isSingleQueue) && nowPlaying?.playing ? (
+              <Pause size={26} fill="currentColor" />
+            ) : (
+              <Play size={26} fill="currentColor" />
+            )}
+          </button>
+          <a
+            href={event.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex shrink-0 items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-bold whitespace-nowrap text-black transition hover:scale-[1.03]"
+          >
+            <Ticket size={18} />{" "}
+            {ticketSource === "StubHub"
+              ? "Resale tickets on StubHub"
+              : `Get tickets on ${ticketSource}`}{" "}
+            ↗
+          </a>
+
+        </div>
+        {marketplace && (
+          <div className="mt-3">
+            <a
+              href={marketplace.href}
+              target="_blank"
+              rel="noreferrer noopener"
+              aria-label={marketplace.ariaLabel}
+              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/40 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:border-white"
+            >
+              <Ticket size={18} /> {marketplace.label}
+            </a>
+            <p className="mt-2 max-w-xl text-xs text-[#b3b3b3]">
+              {marketplace.warning}
+            </p>
+          </div>
+        )}
+      </div>
+
+
+      <div className="px-4 pb-8 sm:px-6">
+        {multiArtist ? (
+          <>
+
+            <h2 className="mt-1 flex items-center gap-2 text-lg font-bold sm:text-xl">
+              <ListMusic size={22} className="text-[#1db954]" /> Lineup Mix
+            </h2>
+            {mix.length > 0 && (
+            <p className="mt-1 text-sm text-[#b3b3b3]">
+              {artists.length > 18
+                ? `Lineup Mix · ${inMixCount} of ${totalActs} listed acts in this mix (${mix.length} tracks), sampled evenly across the whole bill — every act's sampler is below.`
+                : `${inMixCount} of ${mixArtists.length} listed artists in this mix, as listed by ${sourcesText} · ${shuffleOn ? "shuffled" : "billing order"}.`}
+              {lineupStatus === "partial"
+                ? " Lineup as listed so far — this bill may still be growing."
+                : ""}
+            </p>
+            )}
+            {missingArtists.length > 0 && !lineupQuery.isPending &&
+              emptyOutcome(lineupEmptyInfo) === "checked" && (
+              <p className="mt-1 text-sm text-[#b3b3b3]">
+                {copy.emptyFor(missingArtists.join(", "), lineupEmptyInfo)}
+              </p>
+            )}
+            {unknownArtists.length > 0 && mix.length > 0 && !lineupQuery.isPending && (
+              <p role="status" className="mt-1 text-sm text-[#b3b3b3]">
+                {unknownArtists.length === 1
+                  ? anyTimeout
+                    ? "1 artist didn't load in time for this mix"
+                    : "1 artist didn't load for this mix"
+                  : anyTimeout
+                    ? `${unknownArtists.length} artists didn't load in time for this mix`
+                    : `${unknownArtists.length} artists didn't load for this mix`}{" "}
+                — their samplers below retry on their own, or{" "}
+                <button
+                  type="button"
+                  onClick={() => void lineupQuery.refetch()}
+                  disabled={lineupQuery.isFetching}
+                  className="font-bold text-white underline underline-offset-4 disabled:opacity-50"
+                >
+                  {lineupQuery.isFetching ? "retrying…" : "try the mix again"}
+                </button>
+                .
+              </p>
+            )}
+
+            {/* P0-3: no Play/Pause-mix pill — the hero circle above is the
+                one context toggle for this queue; the stack is transport. */}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-pressed={shuffleOn}
+                disabled={mix.length === 0}
+                onClick={() => {
+                  if (shuffleOn) setShuffleSeed((s) => s + 1);
+                  else {
+                    setShuffleOn(true);
+                    setShuffleSeed(Date.now() % 100000);
+                  }
+                }}
+                className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold transition disabled:opacity-40 ${shuffleOn ? "bg-white text-black" : "bg-white/10 hover:bg-white/20"}`}
+              >
+                <Shuffle size={15} /> {shuffleOn ? "Reshuffle" : "Shuffle"}
+              </button>
+              {shuffleOn && mix.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShuffleOn(false)}
+                  className="rounded-full px-3 py-2.5 text-sm font-bold text-[#b3b3b3] underline-offset-4 transition hover:text-white hover:underline"
+                >
+                  Back to billing order
+                </button>
+              )}
+              {mix.length > 0 && (
+                <span className="hidden text-sm text-[#b3b3b3] sm:inline">{mix.length} tracks</span>
+              )}
+            </div>
+
+            {lineupQuery.isPending && copy.capability !== "off" ? (
+              <p className="mt-4 flex items-center gap-2 text-sm text-[#b3b3b3]">
+                <Disc3 size={18} className="animate-spin text-[#1db954]" /> Building the Lineup
+                Mix from {mixArtists.length} artists…
+              </p>
+            ) : mix.length === 0 ? (
+              unknownArtists.length > 0 || lineupQuery.isError ? (
+                <div role="status" className="mt-4 rounded-lg bg-[#1f1f1f] p-5">
+                  <p className="font-bold">
+                    {unknownArtists.length > 0 && anyTimeout
+                      ? "Couldn't load previews in time"
+                      : "Couldn't load previews just now"}
+                  </p>
+                  <p className="mt-1 text-sm text-[#b3b3b3]">
+                    {unknownArtists.length > 0
+                      ? anyTimeout
+                        ? "The mix timed out — that doesn't mean there are no previews. Individual samplers below retry on their own."
+                        : "Some previews couldn't be checked — that doesn't mean there are none. Individual samplers below retry on their own."
+                      : "Individual samplers are below."}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void lineupQuery.refetch()}
+                    disabled={lineupQuery.isFetching}
+                    className="mt-3 rounded-full bg-white px-4 py-2 text-sm font-bold text-black transition hover:scale-[1.03] disabled:opacity-50"
+                  >
+                    {lineupQuery.isFetching ? "Retrying…" : "Try again"}
+                  </button>
+                </div>
+              ) : (
+              <div className="mt-4 rounded-lg bg-[#1f1f1f] p-5">
+                <p className="font-bold">{copy.emptyFor(event.artist, lineupEmptyInfo)}</p>
+                {anySectionTracks && (
+                  <p className="mt-1 text-sm text-[#b3b3b3]">Individual samplers are below.</p>
+                )}
+              </div>
+              )
+            ) : (
+              <ol className="mt-2">
+                {displayMix.map((t, i) => {
+                  const currentIdx = isMixQueue
+                    ? nowPlaying.tracks.findIndex(
+                        (x) => x.key === t.key,
+                      )
+                    : -1;
+                  const isCurrent = isMixQueue && currentIdx === nowPlaying.index;
+                  return (
+                    <TrackRow
+                      key={t.key}
+                      track={t}
+                      position={i + 1}
+                      isCurrent={isCurrent}
+                      isPlaying={Boolean(isMixQueue && nowPlaying.playing)}
+                      onPlay={() =>
+                        isCurrent
+                          ? onTogglePlayPause()
+                          : onPlayTracks(event, displayMix, i, mixLabel)
+                      }
+                    />
+                  );
+                })}
+              </ol>
+            )}
+
+            <div
+              className="spotify-scroll -mx-4 mt-10 flex gap-2 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0"
+              role="group"
+              aria-label="Lineup artists"
+            >
+              {artists.map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => {
+                    const reduceMotion = window.matchMedia(
+                      "(prefers-reduced-motion: reduce)",
+                    ).matches;
+                    sectionRefs.current.get(a)?.scrollIntoView({
+                      behavior: reduceMotion ? "auto" : "smooth",
+                      block: "start",
+                    });
+                  }}
+                  className="flex shrink-0 items-center gap-2 rounded-full bg-white/10 py-1 pr-3 pl-1 text-sm font-medium whitespace-nowrap transition hover:bg-white/20"
+                >
+                  <ArtistAvatar artist={a} imageMap={allImages} />
+                  {a}
+                </button>
+              ))}
+            </div>
+
+            <h2 className="mt-4 text-xl font-bold">Artist by artist</h2>
+            <p className="mt-1 text-sm text-[#b3b3b3]">
+              {anySectionTracks ||
+              (lineupQuery.isPending && copy.capability !== "off")
+                ? "Every listed artist's own sampler, in billing order."
+                : "Every listed artist, in billing order."}
+            </p>
+            <div className="mt-2">
+              {artists.map((a, i) => (
+                <ArtistSection
+                  key={a}
+                  artist={a}
+                  billingIndex={i}
+                  prefetched={results.find((r) => r.artist === a)}
+                  imageMap={allImages}
+                  event={event}
+                  nowPlaying={nowPlaying}
+                  onPlayTracks={onPlayTracks}
+                  onTogglePlayPause={onTogglePlayPause}
+                  providers={detailProviders}
+                  onProvidersSeen={onProvidersSeen}
+                  lineupPending={lineupQuery.isFetching && mixArtists.includes(a)}
+                  onTimeoutRecovered={healTimeoutArtist}
+                  sectionRef={(el) => {
+                    if (el) sectionRefs.current.set(a, el);
+                  }}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            {event.isFestival && (
+              <div className="mb-3 rounded-lg bg-[#1f1f1f] p-3 text-sm text-[#b3b3b3]">
+                <p>
+                  {billUnchecked
+                    ? `We couldn't check the full lineup on ${event.source} just now, so only the headliner is shown here — the full festival lineup may already be listed there.`
+                    : canFetchBill && billQuery.isPending
+                      ? "Only the headliner is in this listing so far — checking the festival page for the full lineup…"
+                      : `Only the headliner is listed by ${event.source} so far — the full festival lineup isn't in the listing yet.`}
+                </p>
+                {billUnchecked && (
+                  <button
+                    type="button"
+                    onClick={() => billQuery.refetch()}
+                    disabled={billQuery.isFetching}
+                    className="mt-3 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold text-white transition hover:border-white disabled:opacity-50"
+                  >
+                    {billQuery.isFetching ? "Checking the festival page…" : "Try again"}
+                  </button>
+                )}
+              </div>
+            )}
+            <h2 className="flex items-center gap-2 text-lg font-bold sm:text-xl">
+              <ListMusic size={22} className="text-[#1db954]" />{" "}
+              {singleTracks.length > 0 ||
+              (audioQuery.isPending && copy.capability !== "off")
+                ? "Hear them first"
+                : "Music previews"}
+            </h2>
+            {copy.intro && (
+              <p className="mt-1 hidden text-sm text-[#b3b3b3] sm:block">
+                Tap play for a quick taste of {event.artist} before you buy — {copy.intro}
+              </p>
+            )}
+
+            {audioQuery.isPending && copy.capability !== "off" ? (
+              <p className="mt-4 flex items-center gap-2 text-sm text-[#b3b3b3]">
+                <Disc3 size={18} className="animate-spin text-[#1db954]" /> Building the sampler…
+              </p>
+            ) : singleTracks.length === 0 ? (
+              <div className="mt-4 rounded-lg bg-[#1f1f1f] p-5">
+                <p className="font-bold">
+                  {emptyOutcome(singleEmptyInfo) === "checked" &&
+                  /tribute|salute to|music of/i.test(`${event.name} ${event.artist}`)
+                    ? `Tribute act — no exact-match audio for ${event.artist}`
+                    : copy.emptyFor(event.artist, singleEmptyInfo)}
+                </p>
+                {emptyOutcome(singleEmptyInfo) === "checked" && (
+                  <p className="mt-1 text-sm text-[#b3b3b3]">
+                    Nothing matched exactly — and we won't substitute another artist's music.
+                  </p>
+                )}
+              </div>
+            ) : (
+              <ol className="mt-2">
+                {singleTracks.map((t, i) => (
+                  <TrackRow
+                    key={t.key}
+                    track={t}
+                    position={i + 1}
+                    isCurrent={
+                      isSingleQueue && nowPlaying.tracks[nowPlaying.index]?.key === t.key
+                    }
+                    isPlaying={Boolean(isSingleQueue && nowPlaying.playing)}
+                    onPlay={() =>
+                      isSingleQueue && nowPlaying.tracks[nowPlaying.index]?.key === t.key
+                        ? onTogglePlayPause()
+                        : onPlayTracks(event, singleTracks, i, singleLabel)
+                    }
+                  />
+                ))}
+              </ol>
+            )}
+            {canFetchBill && !event.isFestival && (
+              <button
+                type="button"
+                onClick={() =>
+                  billUnchecked ? billQuery.refetch() : setBillRequested(true)
+                }
+                disabled={billQuery.isFetching}
+                className="mt-4 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold transition hover:border-white disabled:opacity-50"
+              >
+                {billQuery.isFetching
+                  ? "Checking the listing…"
+                  : billUnchecked
+                    ? "Couldn't check the full bill — try again"
+                    : billRequested && billQuery.data
+                      ? "No support acts listed on the event page"
+                      : "Show full bill"}
+              </button>
+            )}
+          </>
+        )}
+
+        {(visibleInfo?.genre ||
+          mapsLinks(event) ||
+          isPlaceholderVenue(event.venue) ||
+          (event.priceUrl && event.price !== null && event.priceSource)) && (
+          <div className="mt-10">
+            <h2 className="text-lg font-bold">Venue &amp; links</h2>
+            {visibleInfo?.genre && (
+              <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-bold">
+                  {visibleInfo.genre}
+                </span>
+                {visibleInfo.appleUrl && copy.artistLinkLabel(event.artist, "itunes") && (
+                  <a
+                    href={visibleInfo.appleUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="tap -mx-1 -my-2.5 inline-flex min-h-11 items-center px-1 font-bold text-white underline underline-offset-4"
+                  >
+                    {copy.artistLinkLabel(event.artist, "itunes")}
+                  </a>
+                )}
+                {visibleInfo.deezerUrl && copy.artistLinkLabel(event.artist, "deezer") && (
+                  <a
+                    href={visibleInfo.deezerUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="tap -mx-1 -my-2.5 inline-flex min-h-11 items-center px-1 font-bold text-white underline underline-offset-4"
+                  >
+                    {copy.artistLinkLabel(event.artist, "deezer")}
+                  </a>
+                )}
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+          {(() => {
+            // Search-tier maps links (zz-maps-fix-1805 slice 1): no
+            // street address exists in the data model, so both pills
+            // search venue+city as listed and say so. Destination
+            // only — no origin, no user location, and coordinates
+            // never build a destination (a TBA venue gets no pin).
+            // Both providers render together or neither does.
+            // Slice 2: adapters never backfill searched-place
+            // city/state; missing locality is null and yields no
+            // link rather than a wrong-city search.
+            const links = mapsLinks(event);
+            if (!links) {
+              return isPlaceholderVenue(event.venue) ? (
+                <span className="text-sm text-[#b3b3b3]">
+                  Venue to be announced.
+                </span>
+              ) : null;
+            }
+            return (
+              <>
+                {[links.google, links.apple].map((link) => (
+                  <a
+                    key={link.href}
+                    href={link.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex min-h-[44px] items-center gap-2 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold transition hover:border-white"
+                    aria-label={link.ariaLabel}
+                  >
+                    <MapPin size={16} /> {link.label}
+                  </a>
+                ))}
+                <span className="text-xs text-[#b3b3b3]">
+                  Street address not listed for this event.
+                </span>
+              </>
+            );
+          })()}
+          {event.priceUrl && event.price !== null && event.priceSource && (
+            <a
+              href={event.priceUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold transition hover:border-white"
+            >
+              {priceLabel(event, { ignoreSoldOut: true })} <ExternalLink size={14} />
+            </a>
+          )}            </div>
+          </div>
+        )}
+
+      {visibleInfo && visibleInfo.albums.length > 0 && (
+        <div className="mt-10">
+          <h2 className="text-lg font-bold">Albums by {event.artist}</h2>
+          <div className="spotify-scroll -mx-4 mt-3 flex gap-3 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
+            {visibleInfo.albums.map((a) => (
+              <a
+                key={`${a.title}-${a.year ?? ""}`}
+                href={a.url ?? visibleInfo.appleUrl ?? "#"}
+                target="_blank"
+                rel="noreferrer"
+                className="w-32 shrink-0 rounded-lg bg-[#181818] p-2.5 transition hover:bg-[#282828]"
+                aria-label={copy.albumAria(a.title, a.year)}
+              >
+                {a.artwork ? (
+                  <img
+                    src={a.artwork}
+                    alt={`${a.title} album artwork`}
+                    loading="lazy"
+                    className="aspect-square w-full rounded-md object-cover"
+                  />
+                ) : (
+                  <span aria-hidden className="block aspect-square w-full overflow-hidden rounded-md">
+                    <PosterFallback name={a.title} />
+                  </span>
+                )}
+                <span className="mt-2 line-clamp-2 block text-sm font-bold">{a.title}</span>
+                <span className="block text-xs text-[#b3b3b3]">
+                  {a.year ?? ""}
+                  {a.trackCount ? ` · ${a.trackCount} songs` : ""}
+                  {a.genre ? ` · ${a.genre}` : ""}
+                </span>
+              </a>
+            ))}
+          </div>
+          {copy.albumsCredit && (
+            <p className="text-xs text-[#8a8a8a]">{copy.albumsCredit}</p>
+          )}
+        </div>
+      )}
+
+        {event.isFestival && event.vlogEligible !== false && (
+          <>
+            <h2 className="mt-10 flex items-center gap-2 text-xl font-bold">
+              <Video size={22} className="text-[#1db954]" /> Festival energy, on video
+            </h2>
+            <p className="mt-1 text-sm text-[#b3b3b3]">
+              {copy.vlogCopy(
+                event.date > isoOf(new Date()),
+                String(event.editionYear ?? event.date.slice(0, 4)),
+              )}
+            </p>
+            {vlogsQuery.isPending ? (
+              <p className="mt-4 flex items-center gap-2 text-sm text-[#b3b3b3]">
+                <Disc3 size={18} className="animate-spin text-[#1db954]" /> Finding festival
+                videos…
+              </p>
+            ) : (vlogsQuery.data?.videos ?? []).length === 0 ? (
+              <div className="mt-4 rounded-lg bg-[#1f1f1f] p-5">
+                <p className="font-bold">No festival videos found yet.</p>
+                <p className="mt-1 text-sm text-[#b3b3b3]">
+                  No attendee videos found yet — this may be a first-year festival.
+                </p>
+                {vlogsQuery.data?.searchUrl && (
+                  <a
+                    href={vlogsQuery.data.searchUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-3 inline-flex items-center gap-2 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold transition hover:border-white"
+                  >
+                    Search vlogs on YouTube <ExternalLink size={14} />
+                  </a>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {(vlogsQuery.data?.videos ?? []).map((v) => (
+                  <VlogCard key={v.videoId} video={v} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        <footer className="mt-4 border-t border-[#2a2a2a] pt-4 text-xs leading-relaxed text-[#8a8a8a]">
+          {copy.footer ? `${copy.footer} ` : ""}Listing via {event.source}
+          {ticketSource !== event.source
+            ? `; tickets via ${ticketSource}${ticketSource === "StubHub" ? " (resale)" : ""}`
+            : ""}
+          {lineupSources.length > 0 ? `; lineup as listed by ${sourcesText}` : ""}
+          {event.price !== null
+            ? event.priceSource
+              ? `; ${event.priceSource === "Vivid Seats" ? "lowest resale price" : "listed price"} via ${event.priceSource}, before fees`
+              : "; price via seller not listed, before fees"
+            : ""}. Confirm
+          date, price, and availability at the ticket link.
+          <span className="mt-1 block">Encore · build {ENCORE_BUILD}</span>
+        </footer>
+      </div>
+    </section>
+  );
+}
+
+function VlogCard({ video }: { video: VideoItem }) {
+  const candidates = [
+    video.thumbnail,
+    `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`,
+  ].filter((u, i, arr): u is string => Boolean(u) && arr.indexOf(u) === i);
+  const [failed, setFailed] = useState(0);
+  const thumb = candidates[failed];
+  return (
+    <a
+      href={video.url}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`Watch vlog on YouTube: ${video.title}`}
+      className="group overflow-hidden rounded-lg bg-[#181818] text-left transition hover:bg-[#282828]"
+    >
+      <span className="relative block">
+        {thumb ? (
+          <img
+            src={thumb}
+            alt={`Video thumbnail: ${video.title}`}
+            loading="lazy"
+            className="aspect-video w-full object-cover"
+            onError={() => setFailed((f) => f + 1)}
+          />
+        ) : (
+          <span className="flex aspect-video w-full items-center justify-center bg-[#282828]">
+            <Video size={32} className="text-[#b3b3b3]" />
+          </span>
+        )}
+        <span className="absolute right-2 bottom-2 flex items-center gap-1 rounded-full bg-black/80 px-2.5 py-1 text-xs font-bold">
+          YouTube <ExternalLink size={12} />
+        </span>
+        {video.duration && (
+          <span className="absolute bottom-2 left-2 rounded bg-black/80 px-1.5 py-0.5 text-xs font-medium">
+            {video.duration}
+          </span>
+        )}
+      </span>
+      <span className="block p-3">
+        <span className="line-clamp-2 font-medium">{video.title}</span>
+        <span className="mt-1 block text-sm text-[#b3b3b3]">
+          {video.channel}
+          {video.title.match(/20\d\d/)?.[0]
+            ? ` · ${video.title.match(/20\d\d/)?.[0]} edition`
+            : ""}
+        </span>
+      </span>
+    </a>
+  );
+}

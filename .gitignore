@@ -1,0 +1,61 @@
+node_modules/
+dist/
+dist-ssr/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+# Local databases (artifact app.db etc.) — never commit
+*.db*
+*.sqlite*
+# Logs / caches / OS / editors
+*.log
+coverage/
+.cache/
+.vite/
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+# Internal planning docs (numbered NN-*.md): may contain account
+# identifiers / internal analysis — keep local, do not publish.
+/[0-9][0-9]-*.md
+# Private keys/certs — never commit
+*.pem
+*.key
+
+# --- Pre-publish security hardening ---
+# Host-link state: contains account/project IDs (.vercel/project.json etc.)
+.vercel/
+.netlify/
+.turbo/
+.next/
+# Direnv / npm / netrc can carry tokens
+.envrc
+.npmrc
+.netrc
+# Extra key/cert/credential shapes
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+service-account*.json
+
+# Internal QA harness (zz-publish-whitelist-2145): hardcodes local
+# workspace paths / internal fixture + gate state — never publish.
+# Remove only via scrub+vendor revisit, path by path.
+qa/
+
+# Internal swarm reports / probe output dropped at repo root, and
+# editor/backup litter — whitelist is the gate, this is the second net.
+zz-*.md
+served.html
+*.bak
+*.orig
+*~

@@ -1,0 +1,198 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+/* Spotify look, as requested: always-dark, green accent. */
+:root {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #121212;
+  --surface-2: #1f1f1f;
+  --surface-3: #2a2a2a;
+  --text: #ffffff;
+  --dim: #b3b3b3;
+  --border: #2a2a2a;
+  --accent: #1db954;
+  --accent-hover: #1ed760;
+  --on-accent: #000000;
+  --radius: 8px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+  /* Dock-clip fix (zz-dock-clip-fix-1850): measured bottom-stack/dock
+     heights, written by ResizeObserver + a pre-paint layout measure in
+     App.tsx. These defaults are clip-safe ceilings for the tallest
+     (preview) state, incl. the 44px seek row, used only before the
+     first measurement / if ResizeObserver is unavailable; measured
+     values replace them before first paint. A too-tall default floats
+     the dock slightly high; a too-short one would clip attribution. */
+  --encore-stack-h: calc(162px + env(safe-area-inset-bottom, 0px));
+  --encore-dock-h: 0px;
+  --encore-dock-gap: 12px;
+}
+@media (min-width: 768px) {
+  :root {
+    --encore-stack-h: calc(104px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+body {
+  font-family:
+    "Helvetica Neue", Helvetica, Arial, system-ui, -apple-system, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Scoped 44x44 hit area (WCAG 2.5.5 / Apple HIG), applied per-control —
+   deliberately NOT a global base-rule bump, which would grow every pill
+   row and push content below the fold. See zz-a11y-target-sizes-1628.md. */
+@utility tap {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
+/* Seek slider: 44px hit height, 4px visual track, 20px thumb.
+   --seek-pct (set inline from React) drives the green fill on WebKit;
+   Firefox uses ::-moz-range-progress. */
+.tap-seek {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.tap-seek::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--accent) var(--seek-pct, 0%),
+    #4d4d4d var(--seek-pct, 0%)
+  );
+}
+.tap-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8px; /* centre 20px thumb on 4px track */
+  border: none;
+  border-radius: 50%;
+  background: #ffffff;
+}
+.tap-seek::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: #4d4d4d;
+}
+.tap-seek::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.tap-seek::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 50%;
+  background: #ffffff;
+}
+/* Forced-colours (Windows HC): hand rendering back to the native control
+   with accent-color rather than forcing our colours through. */
+@media (forced-colors: active) {
+  .tap-seek {
+    appearance: auto;
+    -webkit-appearance: auto;
+    accent-color: var(--accent);
+  }
+}
+
+/* Thin Spotify-style scrollbars */
+.spotify-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.spotify-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 5px;
+}
+.spotify-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+@keyframes cs-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.cs-fade-in {
+  animation: cs-fade-in 0.35s ease both;
+}
+@keyframes cs-pulse-bar {
+  0%, 100% { transform: scaleY(0.4); }
+  50% { transform: scaleY(1); }
+}
+.cs-eq-bar {
+  transform-origin: bottom;
+  animation: cs-pulse-bar 0.9s ease-in-out infinite;
+}
+:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+/* Reduced motion: one global block (spec zz-a11y-motion-focus-1628.md §1).
+   Do not sprinkle motion-reduce: variants per site — add any future
+   animate or scale utility here so it ships covered. */
+@media (prefers-reduced-motion: reduce) {
+  /* Loops and entrances: off entirely. Static end-states must still
+     communicate (aria-busy / visible loading text / static EQ bars). */
+  .animate-spin, .animate-pulse, .cs-fade-in, .cs-eq-bar {
+    animation: none !important;
+  }
+  .cs-eq-bar { transform: scaleY(0.6); }   /* static bars = "playing" */
+
+  /* Hover/press scale: the utility spellings in use today. */
+  .hover\:scale-105:hover,
+  .hover\:scale-\[1\.03\]:hover {
+    transform: none !important;
+  }
+
+  /* Transitions: opacity/colour feedback survives (<=120ms); transform,
+     box-shadow (focus ring must appear in one frame), and layout
+     properties do not animate. Chevron rotate-180 keeps its final
+     rotated state, unanimated. scroll-behavior here does NOT override
+     an explicit JS behavior:"smooth" — that call site gates on
+     matchMedia itself (App.tsx lineup chips). */
+  *, *::before, *::after {
+    transition-property: opacity, background-color, color, border-color !important;
+    transition-duration: 120ms !important;
+    scroll-behavior: auto !important;
+  }
+}

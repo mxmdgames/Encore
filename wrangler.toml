@@ -1,0 +1,57 @@
+# Encore — Cloudflare Pages (static Vite build in dist/ + Pages Functions in functions/)
+# Free-tier reality: Functions = Workers Free quota
+# (100k req/day, 10ms CPU, 50 subrequests/invocation). Routes are therefore
+# per-source / per-artist only; no aggregate /api/events or /api/lineup-mix.
+# Workers Paid ($5/mo) is the escape hatch if the spike fails CPU/subrequests.
+name = "encore-hosting"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-01-01"
+# Deliberately NO nodejs_compat: handlers are pure Web-standard (fetch/Response).
+# Add only for a named dependency that requires Node built-ins.
+compatibility_flags = []
+
+[vars]
+# Non-secret config only. Secrets: `wrangler pages secret put NAME` / .dev.vars locally.
+# Stage A provider flags (lib/provider-flags.js): ALL FOUR stay OFF in
+# prod until a recorded decision (D1-D5) enables one. Only the exact
+# string "true" turns a provider on; scripts/check-flags.mjs fails the
+# build on any prod "true" here. On Vercel, set the same four vars to
+# false in the dashboard env (see README) — unset also means off, but
+# explicit false is what /api/health verification checks.
+ENCORE_ENABLE_ITUNES_PREVIEWS = "false"
+ENCORE_ENABLE_DEEZER_PREVIEWS = "false"
+ENCORE_ENABLE_SOUNDCLOUD_SCRAPE = "false"
+ENCORE_ENABLE_BANDCAMP_SCRAPE = "false"
+# Rate limiting (lib/rate-limit.js, zz-rate-limit-spec-1715): mode
+# off|shadow|enforce (shadow = count would-be 429s, serve normally,
+# for the rollout week); kill switch serves degrade envelopes with
+# zero upstream. ENCORE_RATE_LIMIT_SECRET is a secret, never a var:
+# `wrangler pages secret put ENCORE_RATE_LIMIT_SECRET` (unset = random
+# per-isolate secret; limiting still works, buckets just don't match
+# across isolates). On Vercel set the same names in dashboard env.
+ENCORE_RATE_LIMIT_MODE = "enforce"
+ENCORE_API_DEGRADED = "0"
+# Conditional sink names (lib/sink-https.js, landed dark, NOT wired):
+# comment-only for parity — do NOT provision yet. When the wiring
+# lands, production scope only (never preview/local, never
+# VITE_-prefixed), pre-arming ENCORE_SINK = "off" here / in the
+# dashboard FIRST, before the token/dataset and before the wiring
+# deploy: ENCORE_SINK (kill switch), ENCORE_SINK_ENV (Cloudflare
+# production marker, production deployment only), ENCORE_HOST
+# (host stamp, set at Cloudflare migration), AXIOM_DATASET
+# (non-secret identifier, production only). AXIOM_INGEST_TOKEN is
+# a secret, never a var: `wrangler pages secret put
+# AXIOM_INGEST_TOKEN` (production only). VERCEL_ENV is Vercel's
+# platform-provided marker — never create it by hand.
+
+# Optional hot-payload cache + Saved sync. App must work with binding absent.
+# Create first, then uncomment with real IDs (placeholder IDs break deploy):
+#   wrangler kv namespace create ENCORE_CACHE
+#   wrangler kv namespace create ENCORE_CACHE --preview
+# [[kv_namespaces]]
+# binding = "ENCORE_CACHE"
+# id = "<production-namespace-id>"
+# preview_id = "<preview-namespace-id>"
+
+[observability]
+enabled = true

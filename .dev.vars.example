@@ -1,0 +1,31 @@
+# Copy to .dev.vars (gitignored) for `wrangler pages dev`. Names only, no values in repo.
+# YOUTUBE_API_KEY=<redacted>
+# Stage A provider flags: all false by default everywhere. Local dev may
+# flip one locally in .dev.vars (never commit a true value); only the
+# exact string "true" enables a provider.
+# ENCORE_ENABLE_ITUNES_PREVIEWS=false
+# ENCORE_ENABLE_DEEZER_PREVIEWS=false
+# ENCORE_ENABLE_SOUNDCLOUD_SCRAPE=false
+# ENCORE_ENABLE_BANDCAMP_SCRAPE=false
+# Rate limiting (lib/rate-limit.js): mode off|shadow|enforce; kill
+# switch ENCORE_API_DEGRADED=1 serves degrade envelopes, zero upstream.
+# ENCORE_RATE_LIMIT_MODE=enforce
+# ENCORE_API_DEGRADED=0
+# ENCORE_RATE_LIMIT_SECRET=
+# Conditional sink names (lib/sink-https.js, landed dark, NOT wired):
+# listed commented-out for parity only — do NOT provision or
+# uncomment yet, and never set them for local/preview. When the
+# wiring lands: production scope only, never VITE_-prefixed;
+# pre-arm ENCORE_SINK=off FIRST, before the token/dataset and
+# before the wiring deploy. ENCORE_SINK_ENV is the Cloudflare
+# production marker (production deployment only); ENCORE_HOST is
+# set at Cloudflare migration. VERCEL_ENV is Vercel's
+# platform-provided marker — do not create it anywhere by hand.
+# ENCORE_SINK=off
+# ENCORE_SINK_ENV=
+# ENCORE_HOST=
+# Secret: `wrangler pages secret put AXIOM_INGEST_TOKEN`, production
+# only. Never commit a value.
+# AXIOM_INGEST_TOKEN=
+# Non-secret identifier, still production-dashboard only.
+# AXIOM_DATASET=

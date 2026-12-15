@@ -1,0 +1,60 @@
+import {
+  json, requireParams, CACHE_FAIL_60, CACHE_EMPTY_3600, CACHE_PHOTO_HIT_CAPPED,
+  CACHE_PHOTO_GENERIC_HIT, CACHE_PHOTO_DEGRADED_3600,
+} from "../../lib/http.js";
+import { getPhoto } from "../../lib/photos.js";
+import { isGenericArtistName } from "../../lib/generic-gate.js";
+import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
+// One artist/call; hotlink provider CDN, never proxy bytes.
+// Negative-cache TTL ladder (zz-negative-cache-fix-1645 sections 3-4),
+// keyed on getPhoto's status discriminator (failure != empty):
+//   down     (no image, >=1 provider errored)  -> CACHE_FAIL_60
+//   empty    (all consulted providers answered, no image; incl.
+//             generic fail-closed)             -> CACHE_EMPTY_3600
+//   degraded (iTunes artwork, Wikipedia errored)
+//                                  -> CACHE_PHOTO_DEGRADED_3600 (explicit,
+//             not empty fallthrough; same 3600 value by design)
+//   ok       (clean hit, non-generic) -> CACHE_PHOTO_HIT_CAPPED:
+//             total window s-maxage+SWR capped at 86400 until the
+//             purge drill passes on the production hostname class;
+//             only then restore 2592000 (30d total incl. SWR).
+//   ok       (clean hit, generic) -> CACHE_PHOTO_GENERIC_HIT: split
+//             constant, rule-6 ceiling 604800 total, so the 30d
+//             restore can never apply to a generic positive.
+//             Reachable today only via PHOTO_OVERRIDES (checked
+//             before the generic gate in getPhoto); a future
+//             corroboration path lands on this branch too.
+// Rule-6 reconciliation (F4): generic negative stays 3600 (= rule-6
+// 1h), but the NON-generic negative is also 3600 here, not rule-6's
+// 7d — deliberate: the neg-cache ladder is the newer authority and
+// 3600 is the safer/fresher direction, not a bug. Likewise the 86400
+// total cap supersedes rule-6's 7d/30d positives until the gate lifts.
+// Purge: the shim sends pv=<PHOTO_EPOCH> (src/encore-api-shim.js);
+// the route ignores pv's value — it exists only to mint fresh CDN +
+// browser keys when the epoch is bumped. See README purge runbook.
+export async function onRequestGet({ request, env }) {
+  const { params, response } = requireParams(request, {
+    artist: {}, city: { required: false }, fp: { required: false, max: 16 },
+    pv: { required: false, max: 8 },
+  });
+  if (response) return response;
+  const flags = providerFlags(env);
+  const body = await getPhoto(params.artist, { flags });
+  // fp mismatch/missing overrides the ladder with no-store: a positive
+  // branch must never serve/poison a bucket from another provider-flag
+  // state (e.g. iTunes artwork after a kill).
+  const cache = params.fp !== flagsFingerprint(flags)
+    ? "no-store"
+    : body.status === "down"
+      ? CACHE_FAIL_60
+      : body.status === "degraded"
+        ? CACHE_PHOTO_DEGRADED_3600
+        : body.status === "ok" && body.image
+          ? (isGenericArtistName(params.artist)
+            ? CACHE_PHOTO_GENERIC_HIT
+            : CACHE_PHOTO_HIT_CAPPED)
+          : CACHE_EMPTY_3600; // empty (incl. ok-without-image, impossible today)
+  // fetchedAt: additive per-invocation marker so cache hits/refills and
+  // the purge drill are provable from the body.
+  return json({ ...body, fetchedAt: new Date().toISOString() }, { cache });
+}

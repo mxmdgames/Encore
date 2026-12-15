@@ -1,0 +1,621 @@
+{
+  "comment": "Shared Tier M/Tier S placeholder parity vectors (zz-placeholder-vectors.md). Consumed by tests in BOTH trees; Tier M (isPlaceholderVenue) gates maps/display, Tier S (isUnambiguousPlaceholderPlace) alone may rewrite stored saved venue/city to null. Extend, never shrink silently; mirror byte-identical in the same change.",
+  "placeholderVersion": 1,
+  "predicate": [
+    {
+      "input": "Venue TBA (Main Room)",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBA - Main Room",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBA (Main Room)",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBD",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "T.B.A.",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue: TBA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "(tbd)",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Location TBA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Secret Location",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "To Be Confirmed",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "N/A",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "—",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "–",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "?",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "  ",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Unknown Mortal Orchestra",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Unknown Pleasures",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Unknown Bar",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "TBA Brooklyn",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "TBA Hall",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "TBD Fest",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "None Such Club",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "None More Black",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Null Cell",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Na Na Na",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "The Unknown Room",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Unknown",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "None",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "Null",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "NA",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "Unknown - Main Room",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "Unknown (Main Room)",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "Secret Location Sessions",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Venue TBA Main Room",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Avondale",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "venue tba",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "VENUE TBA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": " Venue  TBA ",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue\tTBA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBC",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBD",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "To Be Announced",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Address to be announced",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Unknown Venue",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "venue unknown",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Secret Venue",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Not Yet Announced",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "undefined",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "n/a",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBA.",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBA!",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBA…",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "T.B.D.",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "(Venue TBA)",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "[TBD]",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "((TBA))",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "to-be-announced",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "venue_tba",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "venue-tba",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBA/TBD",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Ｖｅｎｕｅ ＴＢＡ",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "T​BA",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBD (Outdoor Stage)",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBA — Main Room",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue TBA: Main Room",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "TBA-Main Room",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Location TBA: Warehouse District",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "Venue: TBA (Main Room)",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "to-be-announced - Main Room",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "--",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "...",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "()",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "***",
+      "tierS": true,
+      "tierM": true
+    },
+    {
+      "input": "N.A.",
+      "tierS": false,
+      "tierM": true
+    },
+    {
+      "input": "Nashville",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Nonetheless",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Nullable",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "?uestlove",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "- Bar",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "? Room",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Venue Unknown Pleasures",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "42",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Café",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "The Van Buren",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "None Such",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Nullarbor Hall",
+      "tierS": false,
+      "tierM": false
+    },
+    {
+      "input": "Unknown: Secret Warehouse",
+      "tierS": false,
+      "tierM": true
+    }
+  ],
+  "normalize": [
+    {
+      "input": "Venue: TBA",
+      "expected": "venue tba"
+    },
+    {
+      "input": "N/A",
+      "expected": "n a"
+    },
+    {
+      "input": "to-be-announced",
+      "expected": "to be announced"
+    },
+    {
+      "input": "Venue TBA (Main Room)",
+      "expected": "venue tba (main room)"
+    },
+    {
+      "input": "—",
+      "expected": ""
+    },
+    {
+      "input": "  Example   Hall ",
+      "expected": "example hall"
+    },
+    {
+      "input": "Ｖｅｎｕｅ ＴＢＡ",
+      "expected": "venue tba"
+    },
+    {
+      "input": "T​BA",
+      "expected": "tba"
+    },
+    {
+      "input": null,
+      "expected": null
+    },
+    {
+      "input": 42,
+      "expected": null
+    }
+  ],
+  "display": [
+    {
+      "input": "Venue TBA (Main Room)",
+      "expected": "Venue to be announced"
+    },
+    {
+      "input": "Unknown",
+      "expected": "Venue to be announced"
+    },
+    {
+      "input": null,
+      "expected": "Venue to be announced"
+    },
+    {
+      "input": "",
+      "expected": "Venue to be announced"
+    },
+    {
+      "input": "  TBA Brooklyn ",
+      "expected": "TBA Brooklyn"
+    },
+    {
+      "input": "The Unknown Room",
+      "expected": "The Unknown Room"
+    },
+    {
+      "input": "Unknown Pleasures",
+      "expected": "Unknown Pleasures"
+    }
+  ],
+  "nonStrings": [
+    null,
+    42,
+    0,
+    true,
+    {},
+    [],
+    [
+      "TBA"
+    ]
+  ],
+  "tierMNames": [
+    "",
+    "address tba",
+    "address tbc",
+    "address tbd",
+    "address to be announced",
+    "address to be confirmed",
+    "address to be determined",
+    "location tba",
+    "location tbc",
+    "location tbd",
+    "location to be announced",
+    "location to be confirmed",
+    "location to be determined",
+    "location unknown",
+    "n a",
+    "na",
+    "none",
+    "not announced",
+    "not yet announced",
+    "null",
+    "secret location",
+    "secret venue",
+    "tba",
+    "tba tbd",
+    "tbc",
+    "tbd",
+    "to be announced",
+    "to be confirmed",
+    "to be determined",
+    "undefined",
+    "unknown",
+    "unknown location",
+    "unknown venue",
+    "venue not announced",
+    "venue tba",
+    "venue tbc",
+    "venue tbd",
+    "venue to be announced",
+    "venue to be confirmed",
+    "venue to be determined",
+    "venue unknown"
+  ],
+  "tierSNames": [
+    "",
+    "address tba",
+    "address tbc",
+    "address tbd",
+    "address to be announced",
+    "address to be confirmed",
+    "address to be determined",
+    "location tba",
+    "location tbc",
+    "location tbd",
+    "location to be announced",
+    "location to be confirmed",
+    "location to be determined",
+    "location unknown",
+    "n a",
+    "not announced",
+    "not yet announced",
+    "secret location",
+    "secret venue",
+    "tba",
+    "tba tbd",
+    "tbc",
+    "tbd",
+    "to be announced",
+    "to be confirmed",
+    "to be determined",
+    "undefined",
+    "unknown location",
+    "unknown venue",
+    "venue not announced",
+    "venue tba",
+    "venue tbc",
+    "venue tbd",
+    "venue to be announced",
+    "venue to be confirmed",
+    "venue to be determined",
+    "venue unknown"
+  ]
+}

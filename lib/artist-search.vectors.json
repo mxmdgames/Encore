@@ -1,0 +1,1132 @@
+{
+  "aliases": {
+    "ce ce winans": [
+      "cece winans"
+    ],
+    "churches": [
+      "chvrches"
+    ]
+  },
+  "comment": "Shared artist-search matcher parity vectors (encore/swarm100/zz-matcher-vectors.md). The matcher is duplicated between the artifact tree and hosting lib/artist-search.js; this file is the contract both copies must satisfy. Consumed by lib/artist-search-vectors.test.mjs in hosting; the artifact copy must run the identical vectors. A behavior edit landing in one tree only must fail the other tree's run. Extend, never shrink silently. Pure JSON, no functions: event inputs are plain {artist,name,venue,artists,searchableAliases} objects; tier is 0 exact / 1 substring / 2 venue-only / null no-match-or-unsearched; matches is matchesArtistQuery (true for unapplied queries = browse). O3 (matcherVersion 2, zz-alias-decision.md): ø/æ/ß fold (incl. uppercase Ø/Æ/ẞ) and standalone-and-token-drop are matcher-scoped comparison rules. The normalize section pins the BASE normalizeSearchText, which deliberately stays unfolded (it feeds non-matcher dedupe keys; global norm/dedupe/cache identity untouched) — the fold is pinned where it lives: effectiveQuery, expand, and tiers. And-drop is comparison-only: effective/expand retain 'and', tiers judge equivalence. Artifact mirror owed: bundle O1+O3 with artifact search-bounds slice 1; this file is the contract.",
+  "effectiveQuery": [
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": "too_short",
+      "query": "z"
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": "too_short",
+      "note": "folds to 1 normalized char",
+      "query": "é"
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": "too_short",
+      "note": "punctuation does not count toward the 2-char minimum",
+      "query": "a!"
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": "too_short",
+      "query": "2!"
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": "too_short",
+      "query": "!!"
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": null,
+      "query": ""
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": null,
+      "query": "   "
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": null,
+      "query": null
+    },
+    {
+      "applied": true,
+      "effective": "th",
+      "ignoredReason": null,
+      "note": "broad 2-char query applies",
+      "query": "th"
+    },
+    {
+      "applied": true,
+      "effective": "ab",
+      "ignoredReason": null,
+      "query": "  ab  "
+    },
+    {
+      "applied": true,
+      "effective": "ab",
+      "ignoredReason": null,
+      "query": "ab!"
+    },
+    {
+      "applied": true,
+      "effective": "ee",
+      "ignoredReason": null,
+      "note": "minimum counts normalized chars, so two folded chars apply",
+      "query": "éé"
+    },
+    {
+      "applied": true,
+      "effective": "a b",
+      "ignoredReason": null,
+      "query": "a b"
+    },
+    {
+      "applied": true,
+      "effective": "churches",
+      "ignoredReason": null,
+      "note": "effective query is the normalized literal, never the alias expansion",
+      "query": "Churches!"
+    },
+    {
+      "applied": true,
+      "effective": "soren",
+      "ignoredReason": null,
+      "note": "O3 fold: ø->o in the effective (search-lane) query",
+      "query": "søren"
+    },
+    {
+      "applied": true,
+      "effective": "aether",
+      "ignoredReason": null,
+      "note": "O3 fold: Æ->ae",
+      "query": "Æther"
+    },
+    {
+      "applied": true,
+      "effective": "strasse",
+      "ignoredReason": null,
+      "note": "O3 fold: ß->ss",
+      "query": "straße"
+    },
+    {
+      "applied": true,
+      "effective": "ae",
+      "ignoredReason": null,
+      "note": "folded length counts toward the 2-char minimum",
+      "query": "æ"
+    },
+    {
+      "applied": true,
+      "effective": "ss",
+      "ignoredReason": null,
+      "note": "folded length counts toward the 2-char minimum",
+      "query": "ß"
+    },
+    {
+      "applied": false,
+      "effective": "",
+      "ignoredReason": "too_short",
+      "note": "ø folds to 1 char, still sub-threshold",
+      "query": "ø"
+    },
+    {
+      "applied": true,
+      "effective": "simon and garfunkel",
+      "ignoredReason": null,
+      "note": "and-drop is comparison-only; effective query retains 'and' (no key change)",
+      "query": "simon and garfunkel"
+    }
+  ],
+  "expand": [
+    {
+      "expected": [
+        "churches",
+        "chvrches"
+      ],
+      "query": "churches"
+    },
+    {
+      "expected": [
+        "churches",
+        "chvrches"
+      ],
+      "query": "Churches!"
+    },
+    {
+      "expected": [
+        "church"
+      ],
+      "note": "whole-query only: no substring expansion",
+      "query": "church"
+    },
+    {
+      "expected": [
+        "churches live"
+      ],
+      "note": "whole-query only: no token expansion",
+      "query": "churches live"
+    },
+    {
+      "expected": [
+        "ce ce winans",
+        "cece winans"
+      ],
+      "query": "ce ce winans"
+    },
+    {
+      "expected": [
+        "cece"
+      ],
+      "note": "bare cece gets no alias row",
+      "query": "cece"
+    },
+    {
+      "expected": [
+        "constructor"
+      ],
+      "note": "prototype keys never expand",
+      "query": "constructor"
+    },
+    {
+      "expected": [
+        "tostring"
+      ],
+      "query": "toString"
+    },
+    {
+      "expected": [],
+      "query": "!!"
+    },
+    {
+      "expected": [],
+      "query": ""
+    },
+    {
+      "expected": [],
+      "query": null
+    },
+    {
+      "expected": [
+        "soren"
+      ],
+      "note": "O3 fold in expansion literal",
+      "query": "Søren"
+    },
+    {
+      "expected": [
+        "aether"
+      ],
+      "query": "Æther"
+    },
+    {
+      "expected": [
+        "strasse"
+      ],
+      "query": "Straße"
+    },
+    {
+      "expected": [
+        "earth wind and fire"
+      ],
+      "note": "and-drop is not an expansion; equivalence is judged in tiers",
+      "query": "earth wind and fire"
+    }
+  ],
+  "matcherVersion": 2,
+  "normalize": [
+    {
+      "expected": "z",
+      "input": "z"
+    },
+    {
+      "expected": "e",
+      "input": "é"
+    },
+    {
+      "expected": "a",
+      "input": "a!"
+    },
+    {
+      "expected": "th",
+      "input": "th"
+    },
+    {
+      "expected": "ee",
+      "input": "éé"
+    },
+    {
+      "expected": "",
+      "input": "!!"
+    },
+    {
+      "expected": "",
+      "input": "   "
+    },
+    {
+      "expected": "",
+      "input": ""
+    },
+    {
+      "expected": "",
+      "input": null
+    },
+    {
+      "expected": "ab",
+      "input": "  ab  "
+    },
+    {
+      "expected": "beyonce",
+      "input": "Beyoncé"
+    },
+    {
+      "expected": "beyonce",
+      "input": "BEYONCÉ"
+    },
+    {
+      "expected": "sigur ros",
+      "input": "Sigur Rós"
+    },
+    {
+      "expected": "bjork",
+      "input": "Björk"
+    },
+    {
+      "expected": "guns n roses",
+      "input": "Guns N' Roses"
+    },
+    {
+      "expected": "ac dc",
+      "input": "AC/DC"
+    },
+    {
+      "expected": "chvrches",
+      "input": "  CHVRCHES! "
+    },
+    {
+      "expected": "simon garfunkel",
+      "input": "Simon & Garfunkel"
+    },
+    {
+      "expected": "simon and garfunkel",
+      "input": "Simon and Garfunkel"
+    },
+    {
+      "expected": "venue tba",
+      "input": "VENUE TBA!"
+    },
+    {
+      "expected": "venue tba",
+      "input": "Venue: TBA"
+    },
+    {
+      "expected": "s ren",
+      "input": "Søren",
+      "note": "base normalize deliberately unfolded (matcher folds ø->o; see effectiveQuery/tiers) — pinned so the fold never leaks into global norm/dedupe/cache keys"
+    },
+    {
+      "expected": "sop",
+      "input": "Æsop",
+      "note": "base normalize deliberately unfolded (matcher folds æ->ae); pinned, see Søren"
+    },
+    {
+      "expected": "stra e",
+      "input": "Straße",
+      "note": "base normalize deliberately unfolded (matcher folds ß->ss); pinned, see Søren"
+    },
+    {
+      "expected": "s ren",
+      "input": "SØREN",
+      "note": "base normalize unfolded, uppercase variant too (matcher folds Ø->o)"
+    },
+    {
+      "expected": "ther",
+      "input": "ÆTHER",
+      "note": "base normalize unfolded, uppercase variant too (matcher folds Æ->ae)"
+    },
+    {
+      "expected": "stra e",
+      "input": "STRAẞE",
+      "note": "base normalize unfolded, uppercase variant too (matcher folds ẞ->ss)"
+    }
+  ],
+  "rank": [
+    {
+      "events": [
+        {
+          "artist": "Other",
+          "artists": [],
+          "id": "venue-a",
+          "name": "Other",
+          "venue": "Grand Hall"
+        },
+        {
+          "artist": "Hall & Oates Tribute",
+          "artists": [],
+          "id": "sub-a",
+          "name": "Hall Night",
+          "venue": "Crescent Ballroom"
+        },
+        {
+          "artist": "Hall",
+          "artists": [
+            "Hall"
+          ],
+          "id": "exact",
+          "name": "Hall",
+          "venue": "Crescent Ballroom"
+        },
+        {
+          "artist": "Another",
+          "artists": [],
+          "id": "venue-b",
+          "name": "Another",
+          "venue": "Union Hall"
+        },
+        {
+          "artist": "Halloween Party Band",
+          "artists": [],
+          "id": "sub-b",
+          "name": "Halloween Party Band",
+          "venue": "Crescent Ballroom"
+        },
+        {
+          "artist": "Zed",
+          "artists": [
+            "Zed"
+          ],
+          "id": "none",
+          "name": "Zed",
+          "venue": "Crescent Ballroom"
+        }
+      ],
+      "expectedIds": [
+        "exact",
+        "sub-a",
+        "sub-b",
+        "venue-a",
+        "venue-b"
+      ],
+      "name": "tier order 0<1<2, stable within tier, non-matches dropped",
+      "query": "hall"
+    },
+    {
+      "events": [
+        {
+          "artist": "Beta",
+          "artists": [
+            "Beta"
+          ],
+          "id": "b",
+          "name": "Beta",
+          "venue": "Crescent Ballroom"
+        },
+        {
+          "artist": "Alpha",
+          "artists": [
+            "Alpha"
+          ],
+          "id": "a",
+          "name": "Alpha",
+          "venue": "Crescent Ballroom"
+        }
+      ],
+      "expectedIds": [
+        "b",
+        "a"
+      ],
+      "name": "unsearched z returns browse list unchanged",
+      "query": "z"
+    },
+    {
+      "events": [
+        {
+          "artist": "Other Act",
+          "artists": [],
+          "id": "venue",
+          "name": "Other Act",
+          "venue": "Churches Hall"
+        },
+        {
+          "artist": "CHVRCHES",
+          "artists": [
+            "CHVRCHES"
+          ],
+          "id": "act",
+          "name": "CHVRCHES",
+          "venue": "The Van Buren"
+        }
+      ],
+      "expectedIds": [
+        "act",
+        "venue"
+      ],
+      "name": "alias query ranks exact stylized act above literal venue",
+      "query": "churches"
+    },
+    {
+      "events": [
+        {
+          "artist": "Other Act",
+          "artists": [],
+          "id": "venue",
+          "name": "Other Act",
+          "venue": "Earth Wind and Fire Hall"
+        },
+        {
+          "artist": "Earth, Wind & Fire",
+          "artists": [
+            "Earth, Wind & Fire"
+          ],
+          "id": "act",
+          "name": "Earth, Wind & Fire",
+          "venue": "The Van Buren"
+        },
+        {
+          "artist": "Søren",
+          "artists": [
+            "Søren"
+          ],
+          "id": "fold",
+          "name": "Søren",
+          "venue": "The Van Buren"
+        }
+      ],
+      "expectedIds": [
+        "act",
+        "venue"
+      ],
+      "name": "and-equivalence ranks exact & billing above literal venue; fold act not matched by unrelated query",
+      "query": "earth wind and fire"
+    }
+  ],
+  "tiers": [
+    {
+      "event": {
+        "artist": "Hall",
+        "artists": [
+          "Hall"
+        ],
+        "name": "Hall",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 exact artist",
+      "query": "hall",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Headliner",
+        "artists": [
+          "Headliner",
+          "Opener Act"
+        ],
+        "name": "Headliner",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 exact support act via artists[]",
+      "query": "opener act",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "CHVRCHES",
+        "artists": [
+          "CHVRCHES"
+        ],
+        "name": "CHVRCHES",
+        "venue": "The Van Buren"
+      },
+      "matches": true,
+      "name": "tier0 alias expansion exact (churches -> CHVRCHES)",
+      "query": "churches",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Beyoncé",
+        "artists": [
+          "Beyoncé"
+        ],
+        "name": "Beyoncé",
+        "venue": "State Farm Stadium"
+      },
+      "matches": true,
+      "name": "tier0 diacritic-folded exact (beyonce -> Beyoncé)",
+      "query": "beyonce",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Beyonce",
+        "artists": [
+          "Beyonce"
+        ],
+        "name": "Beyonce",
+        "venue": "State Farm Stadium"
+      },
+      "matches": true,
+      "name": "tier0 accented query, ASCII-billed row",
+      "query": "beyoncé",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Hall",
+        "artists": [],
+        "name": "Hall",
+        "venue": "Hall"
+      },
+      "matches": true,
+      "name": "tier0 artist wins over venue",
+      "query": "hall",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Hall & Oates Tribute",
+        "artists": [],
+        "name": "Hall Night",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier1 substring artist",
+      "query": "hall",
+      "tier": 1
+    },
+    {
+      "event": {
+        "artist": "Some Act",
+        "artists": [
+          "Some Act"
+        ],
+        "name": "Some Act: Album Release Party",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier1 name-only substring",
+      "query": "album release",
+      "tier": 1
+    },
+    {
+      "event": {
+        "artist": "Dice Act",
+        "artists": [
+          "Dice Act"
+        ],
+        "name": "Dice Act",
+        "searchableAliases": [
+          "Stylized Variant"
+        ],
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier1 searchableAliases substring",
+      "query": "stylized variant",
+      "tier": 1
+    },
+    {
+      "event": {
+        "artist": "CHVRCHES Tribute",
+        "artists": [],
+        "name": "CHVRCHES Tribute",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier1 alias expansion substring (churches -> CHVRCHES Tribute)",
+      "query": "churches",
+      "tier": 1
+    },
+    {
+      "event": {
+        "artist": "The National",
+        "artists": [
+          "The National"
+        ],
+        "name": "The National",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier1 broad 2-char th on artist",
+      "query": "th",
+      "tier": 1
+    },
+    {
+      "event": {
+        "artist": "Other Act",
+        "artists": [],
+        "name": "Other Act",
+        "venue": "Crescent Ballroom Hall"
+      },
+      "matches": true,
+      "name": "tier2 venue-only",
+      "query": "hall",
+      "tier": 2
+    },
+    {
+      "event": {
+        "artist": "Other Act",
+        "artists": [],
+        "name": "Other Act",
+        "venue": "Churches Hall"
+      },
+      "matches": true,
+      "name": "tier2 literal query matches venue (Churches Hall)",
+      "query": "churches",
+      "tier": 2
+    },
+    {
+      "event": {
+        "artist": "Some Act",
+        "artists": [
+          "Some Act"
+        ],
+        "name": "Some Act",
+        "venue": "The Van Buren"
+      },
+      "matches": true,
+      "name": "tier2 broad 2-char th venue-only (The Van Buren)",
+      "query": "th",
+      "tier": 2
+    },
+    {
+      "event": {
+        "artist": "Other Act",
+        "artists": [],
+        "name": "Other Act",
+        "venue": "Chvrches Hall"
+      },
+      "matches": false,
+      "name": "null alias expansion never matches venue (Chvrches Hall)",
+      "query": "churches",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "Some Act",
+        "artists": [
+          "Some Act"
+        ],
+        "name": "Some Act",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": false,
+      "name": "null no match anywhere",
+      "query": "zzzz",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "CHVRCHES",
+        "artists": [
+          "CHVRCHES"
+        ],
+        "name": "CHVRCHES",
+        "venue": "The Van Buren"
+      },
+      "matches": false,
+      "name": "null partial alias key does not expand (church)",
+      "query": "church",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "Simon & Garfunkel",
+        "artists": [],
+        "name": "Simon & Garfunkel",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 &/and equivalence (simon and garfunkel -> Simon & Garfunkel)",
+      "query": "simon and garfunkel",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Some Act",
+        "artists": [
+          "Some Act"
+        ],
+        "city": "Avondale",
+        "name": "Some Act",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": false,
+      "name": "null city field is not matched",
+      "query": "avondale",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "Zed",
+        "artists": [
+          "Zed"
+        ],
+        "name": "Zed",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "unsearched z: tier null, matches true (browse)",
+      "query": "z",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "Émile",
+        "artists": [
+          "Émile"
+        ],
+        "name": "Émile",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "unsearched é: tier null, matches true (browse)",
+      "query": "é",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "A Tribe Called Quest",
+        "artists": [],
+        "name": "A Tribe Called Quest",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "unsearched a!: tier null, matches true (browse)",
+      "query": "a!",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "X",
+        "artists": [
+          "X"
+        ],
+        "name": "X",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "unsearched exact 1-char artist still browse, not a slice",
+      "query": "x",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "CHVRCHES",
+        "artists": "CHVRCHES",
+        "name": "CHVRCHES",
+        "searchableAliases": 7,
+        "venue": "The Van Buren"
+      },
+      "matches": true,
+      "name": "malformed artists/searchableAliases do not crash or block alias match",
+      "query": "churches",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Søren",
+        "artists": [
+          "Søren"
+        ],
+        "name": "Søren",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold query ASCII, billed ø (soren -> Søren)",
+      "query": "soren",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Soren",
+        "artists": [
+          "Soren"
+        ],
+        "name": "Soren",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold query ø, billed ASCII (søren -> Soren)",
+      "query": "søren",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "SØREN",
+        "artists": [
+          "SØREN"
+        ],
+        "name": "SØREN",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold uppercase billed Ø (soren -> SØREN)",
+      "query": "soren",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Æther",
+        "artists": [
+          "Æther"
+        ],
+        "name": "Æther",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold æ (aether -> Æther)",
+      "query": "aether",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Aether",
+        "artists": [
+          "Aether"
+        ],
+        "name": "Aether",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold query Æ, billed ASCII (ÆTHER -> Aether)",
+      "query": "ÆTHER",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Straße",
+        "artists": [
+          "Straße"
+        ],
+        "name": "Straße",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold ß (strasse -> Straße)",
+      "query": "strasse",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Strasse",
+        "artists": [
+          "Strasse"
+        ],
+        "name": "Strasse",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold query ß, billed ASCII (straße -> Strasse)",
+      "query": "straße",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Strasse",
+        "artists": [
+          "Strasse"
+        ],
+        "name": "Strasse",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 fold query ẞ (STRAẞE -> Strasse)",
+      "query": "STRAẞE",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Earth, Wind & Fire",
+        "artists": [
+          "Earth, Wind & Fire"
+        ],
+        "name": "Earth, Wind & Fire",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 and-drop query vs & billing (earth wind and fire)",
+      "query": "earth wind and fire",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Earth Wind and Fire",
+        "artists": [
+          "Earth Wind and Fire"
+        ],
+        "name": "Earth Wind and Fire",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 & query vs and billing (earth wind & fire)",
+      "query": "earth wind & fire",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Simon and Garfunkel",
+        "artists": [
+          "Simon and Garfunkel"
+        ],
+        "name": "Simon and Garfunkel",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 and-drop field side (simon garfunkel -> Simon and Garfunkel)",
+      "query": "simon garfunkel",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Earth, Wind & Fire",
+        "artists": [
+          "Earth, Wind & Fire"
+        ],
+        "name": "Earth, Wind & Fire",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier1 and-drop substring (wind and fire)",
+      "query": "wind and fire",
+      "tier": 1
+    },
+    {
+      "event": {
+        "artist": "Anderson",
+        "artists": [
+          "Anderson"
+        ],
+        "name": "Anderson",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 and inside a token is not dropped (anderson)",
+      "query": "anderson",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Some Act",
+        "artists": [
+          "Some Act"
+        ],
+        "name": "Some Act",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": false,
+      "name": "null bare and never matches via empty drop",
+      "query": "and",
+      "tier": null
+    },
+    {
+      "event": {
+        "artist": "And",
+        "artists": [
+          "And"
+        ],
+        "name": "And",
+        "venue": "Crescent Ballroom"
+      },
+      "matches": true,
+      "name": "tier0 bare and exact act still matches literally",
+      "query": "and",
+      "tier": 0
+    },
+    {
+      "event": {
+        "artist": "Other Act",
+        "artists": [
+          "Other Act"
+        ],
+        "name": "Other Act",
+        "venue": "Søren Hall"
+      },
+      "matches": true,
+      "name": "tier2 fold literal venue (soren -> Søren Hall)",
+      "query": "soren",
+      "tier": 2
+    },
+    {
+      "event": {
+        "artist": "Other Act",
+        "artists": [
+          "Other Act"
+        ],
+        "name": "Other Act",
+        "venue": "Hall and Oates Arena"
+      },
+      "matches": true,
+      "name": "tier2 and-drop literal venue (hall oates -> Hall and Oates Arena)",
+      "query": "hall oates",
+      "tier": 2
+    }
+  ],
+  "venuePlaceholders": [
+    {
+      "query": "venue",
+      "tier": null,
+      "venue": "Venue TBA"
+    },
+    {
+      "query": "tba",
+      "tier": null,
+      "venue": "Venue TBA"
+    },
+    {
+      "note": "placeholder check is on the normalized venue",
+      "query": "venue",
+      "tier": null,
+      "venue": "VENUE TBA!"
+    },
+    {
+      "query": "venue",
+      "tier": null,
+      "venue": "Venue: TBA"
+    },
+    {
+      "query": "tba",
+      "tier": null,
+      "venue": "TBA"
+    },
+    {
+      "query": "venue",
+      "tier": null,
+      "venue": ""
+    },
+    {
+      "query": "venue",
+      "tier": null,
+      "venue": null
+    },
+    {
+      "note": "longer real name containing the words still matches",
+      "query": "venue",
+      "tier": 2,
+      "venue": "Venue TBA Hall"
+    },
+    {
+      "query": "tba",
+      "tier": 2,
+      "venue": "TBA Hall"
+    },
+    {
+      "note": "bare word venue inside a real name is not a placeholder",
+      "query": "venue",
+      "tier": 2,
+      "venue": "The Venue"
+    }
+  ]
+}
