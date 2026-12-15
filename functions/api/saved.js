@@ -1,5 +1,5 @@
 import { apiError, json } from "../../lib/http.js";
-import { cronAuthorized, runUpdatesCheck } from "../../lib/updates-check.js";
+import { cronAuthorized, runUpdatesCheck, sendConfirmationIfDue } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
@@ -187,6 +187,12 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         { limit: 5, windowSec: 3600 }, fetchImpl);
       if (!emailGate.allowed) return rateLimited(emailGate.retryAfterSec);
       await subscribe(store, valid, fetchImpl);
+      // Confirmation goes out immediately (UI says "check your
+      // email"); cadence-gated inside, daily checker is the
+      // retry path. Failure never changes the constant response.
+      await sendConfirmationIfDue({
+        store, env, email: valid.email, fetchImpl,
+      }).catch(() => {});
       // Constant response: created/existing/active/pending and
       // subscription count are never revealed (enumeration oracle).
       return json({ ok: true });
