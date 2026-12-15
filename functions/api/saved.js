@@ -1,5 +1,7 @@
 import { apiError, json } from "../../lib/http.js";
 import { cronAuthorized, runUpdatesCheck } from "../../lib/updates-check.js";
+import { warmCityCache } from "../../lib/city-cache.js";
+import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
   subscribe,
   unsubscribe,
@@ -52,7 +54,13 @@ export async function onRequestGet({ request, env }) {
     if (!store) return unconfigured();
     try {
       const stats = await runUpdatesCheck({ store, env });
-      return json({ ok: true, ...stats });
+      // Same daily run warms recently-searched cities (Kim: fire
+      // it off with the email check) — time-boxed inside
+      // warmCityCache so total cron runtime stays sane.
+      const cache = await warmCityCache({
+        store, env, sourceImpl: getSourceEvents,
+      }).catch(() => ({ warmed: 0, failures: 1 }));
+      return json({ ok: true, ...stats, cache });
     } catch {
       return apiError(502, "check_failed", "Check failed");
     }

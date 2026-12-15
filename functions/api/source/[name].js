@@ -58,6 +58,10 @@ import {
 } from "../../../lib/rate-limit.js";
 import { incrementCounter } from "../../../lib/observability.js";
 import { unknownLaneBounds } from "../../../lib/search-bounds.js";
+import {
+  acquireRefreshLock, cacheStore, freshnessOf, readCityCache,
+  refilterBody, touchRecent, writeCityCache,
+} from "../../../lib/city-cache.js";
 
 const CACHE_CLEAN =
   "public, max-age=60, s-maxage=900, stale-while-revalidate=3600";
@@ -69,7 +73,7 @@ const CACHE_STALE =
 // HEAD never fans out (spec §2.3): answered without upstream work.
 export const onRequestHead = () => methodNotAllowed("GET");
 
-function respond(body, { appliedForce = false, stale = false, retryAfterSec = null } = {}) {
+function respond(body, { appliedForce = false, stale = false, retryAfterSec = null, cacheState = null } = {}) {
   const out = {
     ...body,
     ...(appliedForce ? { forceRefresh: "applied" } : {}),
@@ -79,6 +83,7 @@ function respond(body, { appliedForce = false, stale = false, retryAfterSec = nu
   const headers = {
     ...(appliedForce ? { "X-Encore-Force-Refresh": "applied" } : {}),
     ...(retryAfterSec != null ? { "Retry-After": String(retryAfterSec) } : {}),
+    ...(cacheState ? { "X-Encore-Cache": cacheState } : {}),
   };
   if (appliedForce) return json(out, { cache: "no-store", headers });
   if (body.status === "down" || body.status === "timeout")
@@ -188,6 +193,37 @@ export async function onRequestGet({ request, params, env, now }) {
   if (gate.action === "refuse-force")
     return forceSuppressed(gate.retryAfterSec);
 
+  // Shared server-side city cache (lib/city-cache.js): another
+  // user's scrape of this city today serves here with zero fan-out
+  // (charge 0, like a gate serve). Force bypasses the read.
+  const store = cacheStore(env);
+  if (store && !force) {
+    const hit = await readCityCache(store, key, { nowMs });
+    if (hit?.body) {
+      const { ageMs, fresh } = freshnessOf(hit.entry, nowMs);
+      const body = {
+        ...refilterBody(hit.body, { nowMs, start: query.start ?? null }),
+        cacheAgeSeconds: Math.max(0, Math.floor(ageMs / 1000)),
+      };
+      recordAttempt(key, hit.body, hit.entry.storedAt);
+      touchRecent(store, hit.hash, { nowMs });
+      if (!fresh) {
+        // Stale-while-revalidate: serve now; one lock-holder
+        // refreshes in the background (best-effort on serverless —
+        // the daily cron warming is the guaranteed refresh).
+        (async () => {
+          if (!(await acquireRefreshLock(store, hit.hash))) return;
+          const freshBody = await getSourceEvents(name, query,
+            { now: Date.now(), env });
+          recordAttempt(key, freshBody, Date.now());
+          await writeCityCache(store, key, freshBody,
+            { source: name, query }, { nowMs: Date.now() });
+        })().catch(() => {});
+      }
+      return respond(body, { cacheState: fresh ? "hit" : "stale" });
+    }
+  }
+
   // Fan-out, singleflighted per canonical key. The claim is
   // synchronous; budget checks run inside the leader so followers
   // share the leader's outcome (including a denial) instead of each
@@ -272,10 +308,17 @@ export async function onRequestGet({ request, params, env, now }) {
 
     const body = await getSourceEvents(name, query, { now: nowMs, env });
     const record = recordAttempt(key, body, nowMs);
+    // Populate the shared cache for the next user (clean outcomes
+    // only; silent on fault/oversize).
+    if (store)
+      await writeCityCache(store, key, body, { source: name, query }, { nowMs });
     const retryAfterSec = record.nextRetryAt > nowMs
       ? Math.max(1, Math.ceil((record.nextRetryAt - nowMs) / 1000))
       : null;
-    return respond(body, { appliedForce: force, retryAfterSec });
+    return respond(body, {
+      appliedForce: force, retryAfterSec,
+      cacheState: force ? "bypass" : store ? "miss" : "off",
+    });
   });
   // Followers receive a clone: a Response body can be read once, and
   // each request needs its own.

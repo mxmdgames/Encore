@@ -2,6 +2,9 @@ import { json, requireParams, outcomeCache, CACHE_POSITIVE_DAY } from "../../lib
 import { getArtistInfoDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
 import { getArtistSchedule } from "../../lib/zz-source-adapters.js";
+import {
+  cacheStore, freshnessOf, readCityCache, refilterBody, writeCityCache,
+} from "../../lib/city-cache.js";
 // iTunes metadata, exact-match only, gated by the iTunes provider flag
 // (off by default in prod: info:null, no upstream request). No
 // match/upstream fail = 200 {info:null} (shim hides the card) rather
@@ -26,11 +29,33 @@ export async function onRequestGet({ request, env }) {
       slug: { required: false, max: 120 },
     });
     if (response) return response;
+    // Shared cache (lib/city-cache.js): schedules change slowly;
+    // same 24h TTL / fresh window / date re-filter as city pools.
+    const store = cacheStore(env);
+    const schedKey = `schedule|${params.artist.trim().toLowerCase()}|${params.id ?? ""}|${params.slug ?? ""}`;
+    const nowMs = Date.now();
+    if (store) {
+      const hit = await readCityCache(store, schedKey, { nowMs });
+      if (hit?.body && freshnessOf(hit.entry, nowMs).fresh) {
+        const body = refilterBody(hit.body, { nowMs });
+        return json({ ...body, cacheAgeSeconds:
+          Math.max(0, Math.floor((nowMs - hit.entry.storedAt) / 1000)) }, {
+          cache: outcomeCache({
+            failed: false, empty: body.status !== "ok",
+            positive: CACHE_POSITIVE_DAY,
+          }),
+          headers: { "X-Encore-Cache": "hit" },
+        });
+      }
+    }
     const result = await getArtistSchedule(params.artist, {
       artistId: params.id ?? null,
       artistSlug: params.slug ?? null,
     });
+    if (store)
+      await writeCityCache(store, schedKey, result, {}, { nowMs });
     return json(result, {
+      headers: { "X-Encore-Cache": store ? "miss" : "off" },
       cache: outcomeCache({
         failed: result.status === "down" || result.status === "timeout",
         empty: result.status !== "ok",
