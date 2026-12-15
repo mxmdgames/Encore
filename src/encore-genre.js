@@ -28,6 +28,7 @@ const CANONICAL = {
   "heavy metal": "Metal",
   metal: "Metal",
   "christian gospel": "Christian & Gospel",
+  christian: "Christian & Gospel",
   "childrens music": "Children's Music",
   "children s music": "Children's Music",
   "k pop": "K-Pop",
