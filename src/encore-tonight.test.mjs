@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   decodeNightParams,
   encodeNightLink,
+  matchSharedEvent,
   mixCopy,
   selectMixPool,
   weekendRange,
@@ -100,14 +101,14 @@ test("share link round-trips city/date/genre/price/play", () => {
   const link = encodeNightLink({
     city: "Phoenix", state: "AZ", lat: 33.4484, lng: -112.074,
     when: "tonight", genres: ["Jazz", "Hip-Hop/Rap"], maxPrice: 50,
-    festivalsOnly: true, play: true,
+    festivalsOnly: true, play: true, playLineup: false, event: null,
   });
   assert.ok(link.startsWith("/?"));
   const decoded = decodeNightParams(link.slice(1));
   assert.deepEqual(decoded, {
     city: "Phoenix", state: "AZ", coords: null,
     when: "tonight", genres: ["Jazz", "Hip-Hop/Rap"], maxPrice: 50,
-    festivalsOnly: true, play: true,
+    festivalsOnly: true, play: true, playLineup: false, event: null,
   });
 });
 
@@ -128,4 +129,35 @@ test("encode omits unset fields and never emits identifiers", () => {
   assert.ok(!/user|token|session|id=/.test(link));
   const withCoords = encodeNightLink({ city: "Austin", state: "TX", lat: 30.27, lng: -97.74 });
   assert.ok(!/lat=|lng=/.test(withCoords));
+});
+
+test("event playlist link round-trips and matches the festival", () => {
+  const link = encodeNightLink({
+    city: "Phoenix", state: "AZ", when: "2026-12-30",
+    festivalsOnly: true, play: "lineup",
+    event: { name: "Decadence Arizona", artist: "Decadence", venue: "Phoenix Raceway" },
+  });
+  assert.ok(!/lat=|lng=|token|session/.test(link));
+  const decoded = decodeNightParams(link.slice(1));
+  assert.equal(decoded.playLineup, true);
+  assert.equal(decoded.play, false);
+  assert.deepEqual(decoded.event, {
+    name: "Decadence Arizona", artist: "Decadence",
+    venue: "Phoenix Raceway", date: "2026-12-30",
+  });
+  const pool = [
+    { name: "Decadence Arizona", artist: "Decadence", venue: "Other Grounds", date: "2026-12-30" },
+    { name: "Decadence Arizona", artist: "Decadence", venue: "Phoenix Raceway", date: "2026-12-30", endDate: "2026-12-31" },
+    { name: "Other Fest", artist: "X", venue: "Phoenix Raceway", date: "2026-12-30" },
+  ];
+  assert.equal(matchSharedEvent(pool, decoded.event), pool[1]);
+  assert.equal(matchSharedEvent(pool, { ...decoded.event, date: "2027-01-05" }), null);
+  assert.equal(matchSharedEvent(pool, null), null);
+});
+
+test("shared event junk drops; control chars stripped", () => {
+  const d = decodeNightParams("?city=Phoenix&ev=" + "x".repeat(200));
+  assert.equal(d.event, null);
+  const link = encodeNightLink({ event: { name: "A\u0007B" }, play: "lineup" });
+  assert.equal(decodeNightParams(link.slice(1)).event.name, "A B");
 });

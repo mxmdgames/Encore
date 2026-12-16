@@ -35,7 +35,8 @@ export function encodeNightLink(state?: {
   genres?: string[];
   maxPrice?: number | null;
   festivalsOnly?: boolean;
-  play?: boolean;
+  play?: boolean | "lineup";
+  event?: { name?: string; artist?: string | null; venue?: string | null } | null;
 }): string;
 export interface NightLinkState {
   city: string | null;
@@ -46,5 +47,16 @@ export interface NightLinkState {
   maxPrice: number | null;
   festivalsOnly: boolean;
   play: boolean;
+  playLineup: boolean;
+  event: {
+    name: string;
+    artist: string | null;
+    venue: string | null;
+    date: string | null;
+  } | null;
 }
 export function decodeNightParams(search: string): NightLinkState | null;
+export function matchSharedEvent<E>(
+  events: E[],
+  shared: { name: string; artist?: string | null; venue?: string | null; date?: string | null } | null,
+): E | null;

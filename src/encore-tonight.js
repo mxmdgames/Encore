@@ -162,6 +162,10 @@ export function mixCopy(pool, { city, genres = [], maxPrice = null, festivalsOnl
 }
 
 const WHEN_PRESETS = ["tonight", "weekend", "week", "month"];
+const cleanShareText = (v) => {
+  const t = String(v ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").trim().replace(/\s+/g, " ");
+  return t.length >= 1 && t.length <= 120 ? t : null;
+};
 const isIsoDate = (s) =>
   /^\d{4}-\d{2}-\d{2}$/.test(s ?? "") && parseIso(s) !== null &&
   isoDay(parseIso(s)) === s;
@@ -188,7 +192,16 @@ export function encodeNightLink(state = {}) {
   if (Number.isFinite(Number(state.maxPrice)) && Number(state.maxPrice) > 0)
     params.set("price", String(Math.round(Number(state.maxPrice))));
   if (state.festivalsOnly) params.set("fest", "1");
-  if (state.play) params.set("play", "tonight");
+  // Event playlist share: public listing facts only (name/artist/
+  // venue/date above) — never an event id, ticket URL, or coords.
+  const evName = cleanShareText(state.event?.name);
+  const evArtist = cleanShareText(state.event?.artist);
+  const evVenue = cleanShareText(state.event?.venue);
+  if (evName) params.set("ev", evName);
+  if (evArtist) params.set("artist", evArtist);
+  if (evVenue) params.set("venue", evVenue);
+  if (state.play === "lineup") params.set("play", "lineup");
+  else if (state.play) params.set("play", "tonight");
   const qs = params.toString();
   return qs ? `/?${qs}` : "/";
 }
@@ -227,6 +240,46 @@ export function decodeNightParams(search) {
       : null;
   const festivalsOnly = params.get("fest") === "1";
   const play = params.get("play") === "tonight";
-  if (!city && !when && genres.length === 0 && !play) return null;
-  return { city, state, coords, when, genres, maxPrice, festivalsOnly, play };
+  const playLineup = params.get("play") === "lineup";
+  const evName = cleanShareText(params.get("ev"));
+  const event = evName
+    ? {
+        name: evName,
+        artist: cleanShareText(params.get("artist")),
+        venue: cleanShareText(params.get("venue")),
+        date: when && isIsoDate(when) ? when : null,
+      }
+    : null;
+  if (!city && !when && genres.length === 0 && !play && !event) return null;
+  return { city, state, coords, when, genres, maxPrice, festivalsOnly, play, playLineup, event };
+}
+
+const normShare = (v) =>
+  String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ").trim();
+
+/**
+ * Find the shared event in a loaded browse pool. Name+date is the
+ * identity; artist/venue break ties (same festival name, two
+ * cities). Returns the event or null — never a guess below the
+ * name+date bar.
+ */
+export function matchSharedEvent(events, shared) {
+  if (!shared?.name || !Array.isArray(events)) return null;
+  const name = normShare(shared.name);
+  const artist = normShare(shared.artist);
+  const venue = normShare(shared.venue);
+  let best = null;
+  let bestScore = 0;
+  for (const e of events) {
+    if (normShare(e?.name) !== name) continue;
+    const dateOk = !shared.date || e.date === shared.date ||
+      (e.date < shared.date && e.endDate && e.endDate >= shared.date);
+    if (!dateOk) continue;
+    let score = 2;
+    if (artist && normShare(e.artist) === artist) score += 1;
+    if (venue && normShare(e.venue) === venue) score += 1;
+    if (score > bestScore) { best = e; bestScore = score; }
+  }
+  return best;
 }

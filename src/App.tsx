@@ -93,6 +93,7 @@ import {
 import {
   decodeNightParams,
   encodeNightLink,
+  matchSharedEvent,
   mixCopy,
   selectMixPool,
 } from "./encore-tonight.js";
@@ -1181,6 +1182,32 @@ export function App() {
             eventMatchesGenres(e, genreMap, selectedGenres, includeUnknownGenre)),
     [baseEvents, genreMap, selectedGenres, includeUnknownGenre],
   );
+
+  // Shared playlist link: open the named event as soon as it shows
+  // up in the loaded pool (place geocodes first for other cities).
+  const sharedEventDoneRef = useRef(false);
+  const [sharedAutoPlay, setSharedAutoPlay] = useState(false);
+  useEffect(() => {
+    const shared = nightLink?.event;
+    if (!shared || sharedEventDoneRef.current) return;
+    if (eventsQuery.isPlaceholderData || rawEvents.length === 0) return;
+    const match = matchSharedEvent(rawEvents, shared);
+    if (match) {
+      sharedEventDoneRef.current = true;
+      setSharedAutoPlay(Boolean(nightLink?.playLineup));
+      setOpenEvent(match);
+      return;
+    }
+    // Give up only once the pool is for the link's own city.
+    const cityOk =
+      !nightLink?.city ||
+      place.city.trim().toLowerCase() === nightLink.city.trim().toLowerCase();
+    if (cityOk && !eventsQuery.isFetching) {
+      sharedEventDoneRef.current = true;
+      setToast(`Couldn't find ${shared.name} in the listings anymore — showing what's on instead.`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rawEvents, place.city, eventsQuery.isFetching, eventsQuery.isPlaceholderData]);
 
   const mixPool = useMemo(
     () => selectMixPool(events, { todayIso: isoOf(new Date()), datePreset }),
@@ -2403,6 +2430,43 @@ export function App() {
     }
   }
 
+  // Share one show's playlist: link reopens this event (matched by
+  // public name/date/venue in the recipient's browse pool) with
+  // Lineup Mix / sampler autoplay intent. City/state only.
+  async function shareEventPlaylist(event: ConcertEvent) {
+    const path = encodeNightLink({
+      city: place.city,
+      state: place.state,
+      when: event.date,
+      festivalsOnly: Boolean(event.isFestival),
+      play: "lineup",
+      event: {
+        name: event.name,
+        artist: event.artist,
+        venue:
+          event.venue && !isPlaceholderVenue(event.venue) ? event.venue : null,
+      },
+    });
+    const url = `${window.location.origin}${path}`;
+    const title = `${event.name} — Lineup Mix`;
+    const text = `Hear the ${event.name} lineup before you go:`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text, url });
+        return;
+      }
+      throw new Error("no share sheet");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(url);
+        setToast("Playlist link copied — send it to anyone.");
+      } catch {
+        setToast(url);
+      }
+    }
+  }
+
   function togglePlayPause() {
     // Pause/resume is a newer intent than any pending card fetch.
     ++cardFetchGenRef.current;
@@ -2887,6 +2951,8 @@ export function App() {
               providers={providersSeen}
               onProvidersSeen={noteProviders}
               anchorLabel={view === "saved" ? undefined : place.label}
+              onSharePlaylist={() => void shareEventPlaylist(openEvent)}
+              autoPlayPlaylist={sharedAutoPlay}
             />
           ) : view === "saved" ? (
             <section className="px-4 py-6 sm:px-6">
@@ -5102,6 +5168,8 @@ function EventDetail({
   onProvidersSeen,
   anchorLabel,
   onVerified,
+  onSharePlaylist,
+  autoPlayPlaylist,
 }: {
   event: ConcertEvent;
   anchorLabel?: string;
@@ -5115,6 +5183,8 @@ function EventDetail({
   onTogglePlayPause: () => void;
   providers?: ProviderFlags | null;
   onProvidersSeen?: (providers: unknown) => void;
+  onSharePlaylist?: () => void;
+  autoPlayPlaylist?: boolean;
 }) {
   const [lineupOverride, setLineupOverride] = useState<{
     artists: string[];
@@ -5394,6 +5464,22 @@ function EventDetail({
   const singleLabel = `${event.artist} sampler`;
   const isSingleQueue = nowPlaying?.event.id === event.id && nowPlaying.label === singleLabel;
 
+  // Shared playlist link autoplay: start the mix/sampler once its
+  // tracks resolve. If the browser blocks autoplay, the existing
+  // tap-to-play surface takes over — never a silent stall.
+  const autoPlayedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!autoPlayPlaylist || autoPlayedRef.current === event.id) return;
+    if (multiArtist && displayMix.length > 0) {
+      autoPlayedRef.current = event.id;
+      onPlayTracks(event, displayMix, 0, mixLabel);
+    } else if (!multiArtist && singleTracks.length > 0) {
+      autoPlayedRef.current = event.id;
+      onPlayTracks(event, singleTracks, 0, singleLabel);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoPlayPlaylist, event.id, multiArtist, displayMix.length, singleTracks.length]);
+
   const time = fmtTime(event.time);
   const sourcesText = lineupSources.length > 0 ? lineupSources.join(" + ") : event.source;
   // Ticket-link owner can differ from listing source after a merged
@@ -5555,7 +5641,16 @@ function EventDetail({
               : `Get tickets on ${ticketSource}`}{" "}
             ↗
           </a>
-
+          {onSharePlaylist && (
+            <button
+              type="button"
+              onClick={onSharePlaylist}
+              aria-label={multiArtist ? "Share this lineup playlist" : "Share this sampler playlist"}
+              className="flex shrink-0 items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-white/20"
+            >
+              <Share2 size={16} /> Share playlist
+            </button>
+          )}
         </div>
         {marketplace && (
           <div className="mt-3">
