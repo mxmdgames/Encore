@@ -170,6 +170,17 @@ const isIsoDate = (s) =>
   /^\d{4}-\d{2}-\d{2}$/.test(s ?? "") && parseIso(s) !== null &&
   isoDay(parseIso(s)) === s;
 
+// Trip dates: a specific future day or range rides the link as
+// when=YYYY-MM-DD or when=YYYY-MM-DD..YYYY-MM-DD (start <= end).
+// Returns { start, end } or null for presets/junk.
+export function whenRange(when) {
+  if (isIsoDate(when)) return { start: when, end: when };
+  const m = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(when ?? "");
+  if (m && isIsoDate(m[1]) && isIsoDate(m[2]) && m[1] <= m[2])
+    return { start: m[1], end: m[2] };
+  return null;
+}
+
 /**
  * Encode a shareable night link (path + query, no origin).
  * state: { city, state, lat, lng, when, genres, maxPrice,
@@ -182,7 +193,7 @@ export function encodeNightLink(state = {}) {
     params.set("state", String(state.state).trim().toUpperCase());
   // Coordinates are never emitted (city-link privacy invariant);
   // the recipient geocodes city+state on open.
-  if (WHEN_PRESETS.includes(state.when) || isIsoDate(state.when))
+  if (WHEN_PRESETS.includes(state.when) || whenRange(state.when))
     params.set("when", state.when);
   const genres = (Array.isArray(state.genres) ? state.genres : [])
     .map((g) => String(g).trim())
@@ -227,7 +238,7 @@ export function decodeNightParams(search) {
   // never emits); the recipient geocodes city+state on open.
   const coords = null;
   const whenRaw = (params.get("when") ?? "").trim();
-  const when = WHEN_PRESETS.includes(whenRaw) || isIsoDate(whenRaw) ? whenRaw : null;
+  const when = WHEN_PRESETS.includes(whenRaw) || whenRange(whenRaw) ? whenRaw : null;
   const genres = (params.get("genre") ?? "")
     .split(",")
     .map((g) => g.trim())

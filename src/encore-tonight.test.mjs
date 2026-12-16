@@ -9,6 +9,7 @@ import {
   mixCopy,
   selectMixPool,
   weekendRange,
+  whenRange,
 } from "./encore-tonight.js";
 
 // 2026-12-15 is a Tuesday; 2026-12-18 Fri, 19 Sat, 20 Sun.
@@ -121,6 +122,22 @@ test("specific date encodes; junk fields drop on decode", () => {
   assert.equal(junk, null);
   assert.equal(decodeNightParams(""), null);
   assert.equal(decodeNightParams("?utm_source=whatever"), null);
+});
+
+test("trip date range round-trips; reversed/junk ranges drop", () => {
+  const link = encodeNightLink({
+    city: "Phoenix", state: "AZ", when: "2027-03-12..2027-03-14",
+  });
+  assert.equal(decodeNightParams(link.slice(1)).when, "2027-03-12..2027-03-14");
+  assert.deepEqual(whenRange("2027-03-12..2027-03-14"),
+    { start: "2027-03-12", end: "2027-03-14" });
+  assert.deepEqual(whenRange("2027-03-12"),
+    { start: "2027-03-12", end: "2027-03-12" });
+  assert.equal(whenRange("2027-03-14..2027-03-12"), null);
+  assert.equal(whenRange("2027-02-30..2027-03-01"), null);
+  assert.equal(whenRange("tonight"), null);
+  const junk = decodeNightParams("?city=Phoenix&state=AZ&when=2027-03-14..2027-03-12");
+  assert.equal(junk.when, null);
 });
 
 test("encode omits unset fields and never emits identifiers", () => {

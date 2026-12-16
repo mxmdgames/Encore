@@ -96,6 +96,7 @@ import {
   matchSharedEvent,
   mixCopy,
   selectMixPool,
+  whenRange,
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 import {
@@ -741,19 +742,15 @@ export function App() {
   const [view, setView] = useState<"home" | "saved">("home");
   const [openEvent, setOpenEvent] = useState<ConcertEvent | null>(null);
   const [datePreset, setDatePreset] = useState<DatePreset>(() =>
-    nightLink?.when && /^\d{4}-\d{2}-\d{2}$/.test(nightLink.when)
+    whenRange(nightLink?.when)
       ? "custom"
       : ((nightLink?.when as DatePreset | null) ?? "all"),
   );
-  const [customStart, setCustomStart] = useState(() =>
-    nightLink?.when && /^\d{4}-\d{2}-\d{2}$/.test(nightLink.when)
-      ? nightLink.when
-      : "",
+  const [customStart, setCustomStart] = useState(
+    () => whenRange(nightLink?.when)?.start ?? "",
   );
-  const [customEnd, setCustomEnd] = useState(() =>
-    nightLink?.when && /^\d{4}-\d{2}-\d{2}$/.test(nightLink.when)
-      ? nightLink.when
-      : "",
+  const [customEnd, setCustomEnd] = useState(
+    () => whenRange(nightLink?.when)?.end ?? "",
   );
   const [maxPrice, setMaxPrice] = useState<number | null>(
     () => nightLink?.maxPrice ?? null,
@@ -1014,7 +1011,7 @@ export function App() {
   const [visibleCount, setVisibleCount] = useState(36);
   useEffect(() => {
     setVisibleCount(36);
-  }, [place.label, datePreset, maxPrice, effectiveQuery, festivalsOnly, selectedGenres]);
+  }, [place.label, datePreset, customStart, customEnd, maxPrice, effectiveQuery, festivalsOnly, selectedGenres]);
 
   useEffect(() => {
     const t = setTimeout(() => setArtistQuery(artistInput.trim()), 300);
@@ -2398,9 +2395,9 @@ export function App() {
       datePreset === "all"
         ? null // recipient recomputes tonight/fallback identically
         : datePreset === "custom"
-          ? customStart && customStart === customEnd
-            ? customStart
-            : null
+          ? customStart && customEnd && customStart !== customEnd
+            ? `${customStart}..${customEnd}`
+            : customStart || customEnd || null
           : datePreset;
     const path = encodeNightLink({
       city: place.city,
@@ -3074,21 +3071,34 @@ export function App() {
                     ["weekend", "This weekend"],
                     ["week", "Next 7 days"],
                     ["month", "This month"],
-                    ["custom", "Custom…"],
+                    ["custom", "Pick dates"],
                   ] as Array<[DatePreset, string]>
                 ).map(([value, label]) => (
                   <Chip
                     key={value}
                     active={datePreset === value}
                     onClick={() => {
-                      if (datePreset === value) setDatePreset("all");
-                      else {
-                        setDatePreset(value);
-                        if (value === "custom") setFiltersOpen(true);
-                      }
+                      if (value === "custom") {
+                        // Trip dates: always open the picker; tapping
+                        // again edits instead of silently clearing.
+                        setDatePreset("custom");
+                        setFiltersOpen(true);
+                      } else if (datePreset === value) setDatePreset("all");
+                      else setDatePreset(value);
                     }}
                   >
-                    {label}
+                    {value === "custom" ? (
+                      <>
+                        <CalendarDays size={14} className="mr-1 inline" />
+                        {datePreset === "custom" && customStart
+                          ? customEnd && customEnd !== customStart
+                            ? `${fmtDate(customStart)} – ${fmtDate(customEnd)}`
+                            : fmtDate(customStart)
+                          : label}
+                      </>
+                    ) : (
+                      label
+                    )}
                   </Chip>
                 ))}
                 {[25, 50, 75, 100, 150, 250].map((price) => (
@@ -3420,35 +3430,76 @@ export function App() {
                       Date and price chips are in the rail above the shows — tap an
                       active chip again to clear it.
                     </p>
-                    {datePreset === "custom" && (
-                      <div className="mt-4">
-                        <span className="flex items-center gap-1.5 text-sm font-bold">
-                          <CalendarDays size={15} className="text-[#b3b3b3]" /> Custom dates
-                        </span>
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-                          <label className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-3 py-1.5">
-                            From
-                            <input
-                              type="date"
-                              aria-label="Start date"
-                              value={customStart}
-                              onChange={(e) => setCustomStart(e.target.value)}
-                              className="bg-transparent outline-none [color-scheme:dark]"
-                            />
-                          </label>
-                          <label className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-3 py-1.5">
-                            To
-                            <input
-                              type="date"
-                              aria-label="End date"
-                              value={customEnd}
-                              onChange={(e) => setCustomEnd(e.target.value)}
-                              className="bg-transparent outline-none [color-scheme:dark]"
-                            />
-                          </label>
-                        </div>
+                    <div className="mt-4">
+                      <span className="flex items-center gap-1.5 text-sm font-bold">
+                        <CalendarDays size={15} className="text-[#b3b3b3]" /> Trip dates
+                      </span>
+                      <p className="mt-1 text-sm text-[#b3b3b3]">
+                        Planning a trip? Pick the exact days you'll be there —
+                        we search those dates, even months out. One day is fine.
+                      </p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                        <label className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-3 py-1.5">
+                          From
+                          <input
+                            type="date"
+                            aria-label="Start date"
+                            min={isoOf(new Date())}
+                            value={customStart}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setCustomStart(v);
+                              if (v) {
+                                setDatePreset("custom");
+                                if (!customEnd || customEnd < v) setCustomEnd(v);
+                              }
+                            }}
+                            className="bg-transparent outline-none [color-scheme:dark]"
+                          />
+                        </label>
+                        <label className="flex items-center gap-2 rounded-full bg-[#2a2a2a] px-3 py-1.5">
+                          To
+                          <input
+                            type="date"
+                            aria-label="End date"
+                            min={customStart || isoOf(new Date())}
+                            value={customEnd}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              setCustomEnd(v);
+                              if (v) {
+                                setDatePreset("custom");
+                                if (!customStart) setCustomStart(v);
+                                else if (v < customStart) setCustomStart(v);
+                              }
+                            }}
+                            className="bg-transparent outline-none [color-scheme:dark]"
+                          />
+                        </label>
+                        {(customStart || customEnd) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomStart("");
+                              setCustomEnd("");
+                              if (datePreset === "custom") setDatePreset("all");
+                            }}
+                            className="rounded-full border border-[#727272] px-3 py-1.5 font-bold transition hover:border-white"
+                          >
+                            Clear dates
+                          </button>
+                        )}
                       </div>
-                    )}
+                      {datePreset === "custom" && customStart && (
+                        <p className="mt-2 text-sm text-[#b3b3b3]" aria-live="polite">
+                          Showing shows{" "}
+                          {customEnd && customEnd !== customStart
+                            ? `${fmtDate(customStart)} – ${fmtDate(customEnd)}`
+                            : `on ${fmtDate(customStart)}`}
+                          {" "}in {place.label}.
+                        </p>
+                      )}
+                    </div>
                     {maxPrice !== null && (
                       <div className="mt-4 text-sm leading-relaxed text-[#b3b3b3]">
                         <p>

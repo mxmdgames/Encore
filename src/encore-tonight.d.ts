@@ -56,6 +56,9 @@ export interface NightLinkState {
   } | null;
 }
 export function decodeNightParams(search: string): NightLinkState | null;
+export function whenRange(
+  when: string | null | undefined,
+): { start: string; end: string } | null;
 export function matchSharedEvent<E>(
   events: E[],
   shared: { name: string; artist?: string | null; venue?: string | null; date?: string | null } | null,
