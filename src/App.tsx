@@ -5601,7 +5601,10 @@ function EventDetail({
           </div>
         </div>
 
-        <div className="spotify-scroll -mx-4 mt-3 flex flex-nowrap items-center gap-2.5 overflow-x-auto px-4 pb-1 sm:mx-0 sm:mt-6 sm:flex-wrap sm:gap-3 sm:px-0 sm:pb-0">
+        {/* Hero actions stack vertically (Share playlist under Get
+            tickets) — a single nowrap row pushed Share half off-screen
+            on mobile. No horizontal scroll/overflow here. */}
+        <div className="mt-3 flex items-start gap-2.5 sm:mt-6 sm:gap-3">
           <button
             type="button"
             disabled={multiArtist ? mix.length === 0 : singleTracks.length === 0}
@@ -5629,28 +5632,30 @@ function EventDetail({
               <Play size={26} fill="currentColor" />
             )}
           </button>
-          <a
-            href={event.url}
-            target="_blank"
-            rel="noreferrer"
-            className="flex shrink-0 items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-bold whitespace-nowrap text-black transition hover:scale-[1.03]"
-          >
-            <Ticket size={18} />{" "}
-            {ticketSource === "StubHub"
-              ? "Resale tickets on StubHub"
-              : `Get tickets on ${ticketSource}`}{" "}
-            ↗
-          </a>
-          {onSharePlaylist && (
-            <button
-              type="button"
-              onClick={onSharePlaylist}
-              aria-label={multiArtist ? "Share this lineup playlist" : "Share this sampler playlist"}
-              className="flex shrink-0 items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-white/20"
+          <div className="flex min-w-0 flex-col items-start gap-2.5">
+            <a
+              href={event.url}
+              target="_blank"
+              rel="noreferrer"
+              className="flex max-w-full items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-bold whitespace-nowrap text-black transition hover:scale-[1.03]"
             >
-              <Share2 size={16} /> Share playlist
-            </button>
-          )}
+              <Ticket size={18} className="shrink-0" />{" "}
+              {ticketSource === "StubHub"
+                ? "Resale tickets on StubHub"
+                : `Get tickets on ${ticketSource}`}{" "}
+              ↗
+            </a>
+            {onSharePlaylist && (
+              <button
+                type="button"
+                onClick={onSharePlaylist}
+                aria-label={multiArtist ? "Share this lineup playlist" : "Share this sampler playlist"}
+                className="flex max-w-full items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-white/20"
+              >
+                <Share2 size={16} className="shrink-0" /> Share playlist
+              </button>
+            )}
+          </div>
         </div>
         {marketplace && (
           <div className="mt-3">
@@ -5659,9 +5664,9 @@ function EventDetail({
               target="_blank"
               rel="noreferrer noopener"
               aria-label={marketplace.ariaLabel}
-              className="inline-flex min-h-11 items-center gap-2 rounded-full border border-white/40 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:border-white"
+              className="inline-flex min-h-11 max-w-full items-center gap-2 rounded-full border border-white/40 px-4 py-2 text-sm font-bold transition hover:border-white"
             >
-              <Ticket size={18} /> {marketplace.label}
+              <Ticket size={18} className="shrink-0" /> {marketplace.label}
             </a>
             <p className="mt-2 max-w-xl text-xs text-[#b3b3b3]">
               {marketplace.warning}
