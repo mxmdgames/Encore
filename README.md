@@ -155,6 +155,14 @@ Copy `.env.example` for the environment variables the serverless
 functions expect (cache, email, cron auth). No keys live in this
 repo.
 
+Rate-limit environment variables:
+
+| Name | Purpose |
+| --- | --- |
+| `ENCORE_API_DEGRADED` | Degraded-mode switch for API rate limiting |
+| `ENCORE_RATE_LIMIT_MODE` | Rate-limit mode selection |
+| `ENCORE_RATE_LIMIT_SECRET` | Secret used to sign rate-limit tokens |
+
 ## Contact
 
 Encore — hello@encoreroo.com
