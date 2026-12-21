@@ -4471,8 +4471,10 @@ export function App() {
             {updatesPrompt.generic
               ? "they announce near " + updatesPrompt.city
               : updatesScope === "venue" && updatesPrompt.venue
-                ? `${updatesPrompt.venue} announces a show`
-                : `${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
+                ? `venue ${updatesPrompt.venue} announces a show`
+                : updatesScope === "both" && updatesPrompt.venue
+                  ? `artist ${updatesPrompt.artist} or venue ${updatesPrompt.venue} announces near ${updatesPrompt.city}`
+                  : `artist ${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
             , and a weekly reminder of your favorites. No spam,
             unsubscribe anytime.
           </p>
@@ -4480,8 +4482,8 @@ export function App() {
             <div className="mt-3 flex gap-1.5" role="group" aria-label="Updates for">
               {(
                 [
-                  ["artist", updatesPrompt.artist],
-                  ["venue", updatesPrompt.venue],
+                  ["artist", `Artist: ${updatesPrompt.artist}`],
+                  ["venue", `Venue: ${updatesPrompt.venue}`],
                   ["both", "Both"],
                 ] as const
               ).map(([scope, label]) => (
@@ -4490,7 +4492,7 @@ export function App() {
                   type="button"
                   aria-pressed={updatesScope === scope}
                   onClick={() => setUpdatesScope(scope)}
-                  className={`min-h-11 max-w-[9rem] truncate rounded-full px-3 py-2 text-sm font-bold transition ${
+                  className={`min-h-11 max-w-[11rem] truncate rounded-full px-3 py-2 text-sm font-bold transition ${
                     updatesScope === scope
                       ? "bg-white text-black"
                       : "bg-white/10 text-white hover:bg-white/20"
@@ -4540,8 +4542,12 @@ export function App() {
                 recordSignup(artist, venue, scope);
                 setEmailAlertsOn(true);
                 setUpdatesPrompt(null);
+                const picked = [
+                  scope !== "venue" && artist ? `artist ${artist}` : null,
+                  scope !== "artist" && venue ? `venue ${venue}` : null,
+                ].filter(Boolean).join(" and ");
                 setToast(
-                  `Almost there — check your email to confirm alerts for ${artist || venue} near ${updatesPrompt.city}.`,
+                  `Almost there — check your email to confirm. You will get updates for ${picked} near ${updatesPrompt.city}.`,
                 );
               } catch {
                 setUpdatesError("That didn't save — check the email and try again.");
@@ -4552,24 +4558,44 @@ export function App() {
           >
             {updatesPrompt.generic && (
               <>
-                <input
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Artist name (optional if venue below)"
-                  aria-label="Artist for email alerts"
-                  value={updatesArtist}
-                  onChange={(e) => setUpdatesArtist(e.target.value)}
-                  className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
-                />
-                <input
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Venue name (optional if artist above)"
-                  aria-label="Venue for email alerts"
-                  value={updatesVenue}
-                  onChange={(e) => setUpdatesVenue(e.target.value)}
-                  className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
-                />
+                <label className="block">
+                  <span className="mb-1 block px-2 text-sm font-bold">
+                    Artist <span className="font-medium text-[#b3b3b3]">(optional if you add a venue)</span>
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Artist name, like Khruangbin"
+                    aria-label="Artist for email alerts"
+                    value={updatesArtist}
+                    onChange={(e) => setUpdatesArtist(e.target.value)}
+                    className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block px-2 text-sm font-bold">
+                    Venue <span className="font-medium text-[#b3b3b3]">(optional if you add an artist)</span>
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Venue name, like The Van Buren"
+                    aria-label="Venue for email alerts"
+                    value={updatesVenue}
+                    onChange={(e) => setUpdatesVenue(e.target.value)}
+                    className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
+                  />
+                </label>
+                {(updatesArtist.trim() || updatesVenue.trim()) && (
+                  <p className="px-2 text-sm text-[#b3b3b3]" aria-live="polite">
+                    You will get updates for{" "}
+                    {[
+                      updatesArtist.trim() ? `artist ${updatesArtist.trim()}` : null,
+                      updatesVenue.trim() ? `venue ${updatesVenue.trim()}` : null,
+                    ].filter(Boolean).join(" and ")}{" "}
+                    near {updatesPrompt.city}.
+                  </p>
+                )}
               </>
             )}
             <input
