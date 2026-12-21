@@ -103,8 +103,9 @@ import {
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 import {
-  claimPrompt,
-  recordDismissal,
+  markPromptShown,
+  peekPrompt,
+  promptKey,
   recordSignup,
 } from "./encore-updates.js";
 import {
@@ -958,8 +959,8 @@ export function App() {
   }, [playerNote]);
   const [toast, setToast] = useState<string | null>(null);
   // Email-updates prompt: only ever set right after a heart, gated
-  // by encore-updates (once/session, never after signup, 30d
-  // dismissal cooldown) and only when the server store is live.
+  // by encore-updates (once/session, not again for an artist/venue
+  // already signed up here) and only when the server store is live.
   const [updatesPrompt, setUpdatesPrompt] = useState<{
     artist: string;
     venue: string | null;
@@ -972,6 +973,20 @@ export function App() {
   const [updatesError, setUpdatesError] = useState<string | null>(null);
   const updatesConfiguredRef = useRef<boolean | null>(null);
   const updatesSendingRef = useRef(false);
+  // Prefetch updates status so the heart prompt can show instantly;
+  // a failed prefetch leaves it unknown and the heart retries.
+  useEffect(() => {
+    let live = true;
+    fetch("/api/saved?updates=status")
+      .then((r) => r.json())
+      .then((d) => {
+        if (!live) return;
+        updatesConfiguredRef.current = Boolean(d?.configured);
+        updatesSendingRef.current = Boolean(d?.sendingConfigured);
+      })
+      .catch(() => { /* stay unknown; heart retries */ });
+    return () => { live = false; };
+  }, []);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 6000);
@@ -1160,19 +1175,27 @@ export function App() {
       const result = toggleSavedLocal({ event }); countEvent(result.saved ? "saves" : "unsaves");
       setSavedEvents(listSavedLocal().events as ConcertEvent[]);
       setSavedQuarantined(savedStatus().quarantined);
-      if (result.saved && claimPrompt()) {
+      const promptVenue =
+        event.venue && !isPlaceholderVenue(event.venue)
+          ? event.venue.trim()
+          : null;
+      if (result.saved && peekPrompt(promptKey(event.artist, promptVenue))) {
         // Check the store is live before ever showing the prompt;
         // unconfigured -> stay silent (feature not provisioned yet).
-        const show = () =>
+        // The once-per-session slot is consumed only when the
+        // prompt actually shows, so a failed status check (or an
+        // unconfigured store) never eats the user's one chance.
+        const show = () => {
+          markPromptShown();
+          setUpdatesScope("both");
+          setUpdatesError(null);
           setUpdatesPrompt({
             artist: event.artist,
-            venue:
-              event.venue && !isPlaceholderVenue(event.venue)
-                ? event.venue.trim()
-                : null,
+            venue: promptVenue,
             city: event.city?.trim() || place.city,
             state: event.state?.trim() || place.state,
           });
+        };
         if (updatesConfiguredRef.current === true) show();
         else if (updatesConfiguredRef.current === null) {
           fetch("/api/saved?updates=status")
@@ -1183,7 +1206,9 @@ export function App() {
               if (updatesConfiguredRef.current) show();
             })
             .catch(() => {
-              updatesConfiguredRef.current = false;
+              // Stay unknown so the next heart retries instead of
+              // caching a transient failure as "never prompt".
+              updatesConfiguredRef.current = null;
             });
         }
       }
@@ -4340,10 +4365,7 @@ export function App() {
             <button
               type="button"
               aria-label="No thanks"
-              onClick={() => {
-                recordDismissal();
-                setUpdatesPrompt(null);
-              }}
+              onClick={() => setUpdatesPrompt(null)}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] hover:text-white"
             >
               <X size={16} />
@@ -4406,7 +4428,7 @@ export function App() {
                   }),
                 });
                 if (!res.ok) throw new Error(String(res.status));
-                recordSignup();
+                recordSignup(promptKey(updatesPrompt.artist, updatesPrompt.venue));
                 setUpdatesPrompt(null);
                 setToast(
                   updatesSendingRef.current
@@ -4446,10 +4468,7 @@ export function App() {
           )}
           <button
             type="button"
-            onClick={() => {
-              recordDismissal();
-              setUpdatesPrompt(null);
-            }}
+            onClick={() => setUpdatesPrompt(null)}
             className="mt-1.5 text-xs font-medium text-[#b3b3b3] hover:text-white"
           >
             No thanks

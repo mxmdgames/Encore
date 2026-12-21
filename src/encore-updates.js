@@ -1,35 +1,52 @@
 // Heart-triggered email-updates prompt state (client).
 //
-// Extremely unintrusive by design: the prompt may appear ONLY
-// right after a heart/save, at most once per session, never after
-// signup, and not for 30 days after a dismissal. State lives in
-// localStorage (encore:updates-prompt); the email itself is never
-// stored client-side beyond the submit.
+// The prompt may appear ONLY right after a heart/save, at most
+// once per session, and not again for an artist/venue the user
+// already signed up for on this device. Dismissing it only ends
+// it for the session: hearting a show in a later session is a
+// fresh signal of interest, so the prompt may return then.
+// (The old gate also suppressed for 30 days after any dismissal
+// and forever after any signup, which read as "heart does
+// nothing" — especially for signups made while email delivery
+// was broken and never confirmed. Hence the v2 key: pre-fix
+// signedUp/dismissedAt state no longer suppresses the prompt.)
+// State lives in localStorage; the email itself is never stored
+// client-side beyond the submit.
 
-export const UPDATES_PROMPT_KEY = "encore:updates-prompt";
-export const DISMISS_COOLDOWN_MS = 30 * 24 * 60 * 60 * 1000;
+export const UPDATES_PROMPT_KEY = "encore:updates-prompt-v2";
 
 let shownThisSession = false;
+
+/** Stable per-artist/venue key for "already signed up" checks. */
+export function promptKey(artist, venue) {
+  const norm = (s) =>
+    String(s ?? "")
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  return `${norm(artist)}|${norm(venue)}`;
+}
 
 export function readPromptState(storage) {
   try {
     const raw = storage?.getItem(UPDATES_PROMPT_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
     return {
-      signedUp: Boolean(parsed?.signedUp),
-      dismissedAt: typeof parsed?.dismissedAt === "number" ? parsed.dismissedAt : null,
+      signedUpKeys: Array.isArray(parsed?.signedUpKeys)
+        ? parsed.signedUpKeys.filter((k) => typeof k === "string")
+        : [],
     };
   } catch {
-    return { signedUp: false, dismissedAt: null };
+    return { signedUpKeys: [] };
   }
 }
 
 /** Pure gate: may the prompt show after this heart? */
-export function shouldPrompt({ state, now, sessionShown }) {
+export function shouldPrompt({ state, sessionShown, key }) {
   if (sessionShown) return false;
-  if (state.signedUp) return false;
-  if (state.dismissedAt && now - state.dismissedAt < DISMISS_COOLDOWN_MS)
-    return false;
+  if (key && state.signedUpKeys.includes(key)) return false;
   return true;
 }
 
@@ -41,29 +58,30 @@ function browserStorage() {
   }
 }
 
-/** Call after a successful heart. Returns true once per session max. */
-export function claimPrompt(now = Date.now()) {
+/**
+ * May the prompt show for this artist/venue right now?
+ * Does NOT consume the once-per-session slot — call
+ * markPromptShown() only when the prompt actually renders, so a
+ * failed/unconfigured status check never eats the one chance.
+ */
+export function peekPrompt(key) {
   const state = readPromptState(browserStorage());
-  if (!shouldPrompt({ state, now, sessionShown: shownThisSession }))
-    return false;
+  return shouldPrompt({ state, sessionShown: shownThisSession, key });
+}
+
+/** Consume the once-per-session slot; call when prompt renders. */
+export function markPromptShown() {
   shownThisSession = true;
-  return true;
 }
 
-export function recordDismissal(now = Date.now()) {
+export function recordSignup(key) {
+  if (!key) return;
   try {
-    browserStorage()?.setItem(
-      UPDATES_PROMPT_KEY,
-      JSON.stringify({ dismissedAt: now }),
-    );
-  } catch { /* storage blocked: session gate still applies */ }
-}
-
-export function recordSignup() {
-  try {
-    browserStorage()?.setItem(
-      UPDATES_PROMPT_KEY,
-      JSON.stringify({ signedUp: true }),
-    );
+    const storage = browserStorage();
+    const state = readPromptState(storage);
+    if (!state.signedUpKeys.includes(key)) {
+      state.signedUpKeys.push(key);
+      storage?.setItem(UPDATES_PROMPT_KEY, JSON.stringify(state));
+    }
   } catch { /* ignore */ }
 }

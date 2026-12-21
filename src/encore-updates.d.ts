@@ -1,17 +1,19 @@
 export const UPDATES_PROMPT_KEY: string;
-export const DISMISS_COOLDOWN_MS: number;
 export interface UpdatesPromptState {
-  signedUp: boolean;
-  dismissedAt: number | null;
+  signedUpKeys: string[];
 }
+export function promptKey(
+  artist: string | null | undefined,
+  venue: string | null | undefined,
+): string;
 export function readPromptState(
   storage: { getItem(key: string): string | null } | null,
 ): UpdatesPromptState;
 export function shouldPrompt(args: {
   state: UpdatesPromptState;
-  now: number;
   sessionShown: boolean;
+  key?: string;
 }): boolean;
-export function claimPrompt(now?: number): boolean;
-export function recordDismissal(now?: number): void;
-export function recordSignup(): void;
+export function peekPrompt(key?: string): boolean;
+export function markPromptShown(): void;
+export function recordSignup(key?: string): void;
