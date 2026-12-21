@@ -3,7 +3,9 @@ import { getSamplerDetailed, storefront } from "../../lib/itunes.js";
 import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
 import {
   soundcloudAudio, bandcampAudio, parseStreamPageUrl, resolveNativeStream,
+  isStreamHostOk,
 } from "../../lib/embeds.js";
+import { withSamplerCors, samplerPreflight } from "../../lib/cors.js";
 import { apiDegraded, chargeCaller } from "../../lib/rate-limit.js";
 import { normName } from "../../lib/itunes.js";
 import { cachedResolution, resolutionKeyText } from "../../lib/resolution-cache.js";
@@ -25,7 +27,19 @@ import {
 // populated-but-degraded body can never inherit the day TTL. This
 // supersedes the audio-outcome 120s degraded tier on this route;
 // legOutcomes remain the breaker-vote channel, not the TTL source.
+// Cross-origin DJ deck (mxmdgames.github.io/Dj-deck, artifact
+// previews) searches + remixes through this route: public catalog
+// JSON and public stream bytes, no credentials — CORS wildcard in
+// lib/cors.js, applied to every response below incl. errors.
+export function onRequestOptions() {
+  return samplerPreflight();
+}
+
 export async function onRequestGet({ request, env, now }) {
+  return withSamplerCors(await samplerGet({ request, env, now }));
+}
+
+async function samplerGet({ request, env, now }) {
   // Native-stream redirect (iOS autoplay fix): full tracks carry
   // audioUrl=/api/sampler?stream=1&url=<track page>; signed stream
   // URLs expire in hours while sampler bodies cache a day, so each
@@ -65,16 +79,31 @@ export async function onRequestGet({ request, env, now }) {
       await countUsage(store, { sc_streams: 1 },
         { nowMs: now ?? Date.now() });
     }
+    // Byte-proxy mode (DJ remix/chop): a cross-origin fetch()
+    // cannot follow the 302 into a no-CORS CDN, and WebAudio
+    // decode needs the actual bytes — so when the caller is
+    // cross-origin (Origin != this origin) or asks proxy=1, we
+    // fetch the CDN file server-side and stream it back with
+    // CORS. Encore's own <audio> plays send no Origin and keep
+    // the cheap 302. Progressive files only in proxy mode (an
+    // HLS playlist alone cannot decode; see lib/embeds.js).
+    const origin = request.headers.get("origin");
+    const wantProxy =
+      raw.get("proxy") === "1" ||
+      (origin !== null && origin !== new URL(request.url).origin);
     const stream = await resolveNativeStream(parsed.pageUrl, {
+      progressiveOnly: wantProxy,
       onUpstreamError: parsed.provider === "soundcloud"
         ? () => { recordScError(store, { nowMs: now ?? Date.now() }); }
         : undefined,
     }).catch(() => null);
     if (!stream) return apiError(502, "upstream", "Stream unavailable");
-    return new Response(null, {
-      status: 302,
-      headers: { Location: stream.url, "Cache-Control": "private, no-store" },
-    });
+    if (!wantProxy)
+      return new Response(null, {
+        status: 302,
+        headers: { Location: stream.url, "Cache-Control": "private, no-store" },
+      });
+    return proxyStreamBytes(stream, request, parsed, store, now);
   }
   const { params, response } = requireParams(request, {
     artist: {}, city: { required: false }, country: { required: false, max: 2 },
@@ -104,6 +133,57 @@ export async function onRequestGet({ request, env, now }) {
         positive: CACHE_POSITIVE_DAY,
       });
   return json(body, { cache, headers: { "X-Encore-Cache": cacheState } });
+}
+
+// Fetch the resolved CDN file and stream its bytes back. Guards:
+// final URL (after redirects) must stay https on the stream-host
+// allowlist; HLS playlists and oversize bodies are refused; Range
+// is forwarded so audio-element seeking works through the proxy.
+// The caller already passed provider flags, rate limit, and the
+// SoundCloud circuit breaker in samplerGet.
+const MAX_PROXY_BYTES = 80 * 1024 * 1024;
+async function proxyStreamBytes(stream, request, parsed, store, now) {
+  const range = request.headers.get("range");
+  const upstream = await fetch(stream.url, {
+    headers: {
+      "user-agent": "Mozilla/5.0 (compatible; EncoreSampler/1.0)",
+      accept: "audio/*,*/*;q=0.8",
+      ...(range ? { range } : {}),
+    },
+    signal: AbortSignal.timeout ? AbortSignal.timeout(25000) : undefined,
+  }).catch(() => null);
+  if (!upstream || (upstream.status !== 200 && upstream.status !== 206)) {
+    if (parsed.provider === "soundcloud" && upstream &&
+        (upstream.status === 429 || upstream.status >= 500))
+      recordScError(store, { nowMs: now ?? Date.now() });
+    return apiError(502, "upstream", "Stream unavailable");
+  }
+  let finalHost = "";
+  try {
+    const u = new URL(upstream.url || stream.url);
+    if (u.protocol === "https:") finalHost = u.hostname;
+  } catch { /* finalHost stays empty -> refused below */ }
+  const contentType = upstream.headers.get("content-type") ?? "";
+  const length = Number(upstream.headers.get("content-length")) || 0;
+  if (
+    !isStreamHostOk(finalHost) ||
+    /mpegurl|vnd\.apple/i.test(contentType) ||
+    length > MAX_PROXY_BYTES ||
+    !upstream.body
+  )
+    return apiError(502, "upstream", "Stream unavailable");
+  const headers = {
+    "Content-Type": /^audio\//i.test(contentType) ? contentType : "audio/mpeg",
+    "Cache-Control": "private, no-store",
+    "Accept-Ranges": upstream.headers.get("accept-ranges") ?? "bytes",
+    "Content-Disposition": "inline",
+    "X-Content-Type-Options": "nosniff",
+  };
+  for (const h of ["content-length", "content-range"]) {
+    const v = upstream.headers.get(h);
+    if (v) headers[h] = v;
+  }
+  return new Response(upstream.body, { status: upstream.status, headers });
 }
 
 async function resolveSampler(params, flags, limit, env, now) {
