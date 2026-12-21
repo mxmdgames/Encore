@@ -1,5 +1,5 @@
 import { apiError, json } from "../../lib/http.js";
-import { handleAdminStats } from "../../lib/admin-stats.js";
+import { handleAdminStats, handleAdminSubscribers } from "../../lib/admin-stats.js";
 import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue, sendWelcomeUpdate } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
@@ -92,6 +92,8 @@ export async function onRequestGet({ request, env, fetchImpl }) {
   const action = url.searchParams.get("updates");
   if (action === "admin-stats")
     return handleAdminStats({ request, env, fetchImpl });
+  if (action === "admin-subscribers")
+    return handleAdminSubscribers({ request, env, fetchImpl });
   if (action === "check") {
     // Daily cron only (vercel.json). Requires CRON_SECRET env;
     // Vercel cron sends it as a Bearer token. Never public.
