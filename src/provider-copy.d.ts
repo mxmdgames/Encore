@@ -50,4 +50,12 @@ export interface ProviderCopy {
   artistLinkLabel(artist: string, key: ProviderKey): string | null;
 }
 export function providerCopy(providers: ProviderFlags | null | undefined): ProviderCopy;
-export function listenMoreLinks(artist: string): { label: string; href: string; dim: boolean }[];
+export interface ListenMoreResolved {
+  spotify?: { href: string; direct: boolean } | null;
+  apple?: { href: string; direct: boolean } | null;
+  youtube?: { href: string; direct: boolean } | null;
+}
+export function listenMoreLinks(
+  artist: string,
+  resolved?: ListenMoreResolved | null,
+): { label: string; href: string; dim: boolean; direct: boolean }[];

@@ -9,6 +9,7 @@ import {
 import {
   cachedResolution, resolutionKeyText,
 } from "../../lib/resolution-cache.js";
+import { resolveListenMore } from "../../lib/listen-more.js";
 // iTunes metadata, exact-match only, gated by the iTunes provider flag
 // (off by default in prod: info:null, no upstream request). No
 // match/upstream fail = 200 {info:null} (shim hides the card) rather
@@ -21,6 +22,39 @@ import {
 // audio-outcome 120s degraded tier on this route. `status` in the
 // body is additive; the shim ignores it.
 export async function onRequestGet({ request, env, now }) {
+  // Listen-more direct profiles ride this function (?listen=1) — same
+  // 12-function cap. Exact/dominance iTunes -> Apple direct; Wikidata
+  // Apple-ID join -> MusicBrainz exact label -> Spotify oEmbed exact
+  // -> Spotify direct; anything uncorroborated is a search fallback
+  // (lib/listen-more.js). Always 200 with usable links; degraded
+  // (upstream failure behind a missing direct link) short-caches and
+  // is never stored in the shared resolution cache.
+  if (new URL(request.url).searchParams.get("listen") === "1") {
+    const { params, response } = requireParams(request, {
+      artist: { max: 120 }, listen: { max: 2 },
+      country: { required: false, max: 2 },
+    });
+    if (response) return response;
+    const gate = await chargeCaller(request, "scrape", 2, env, now ?? Date.now());
+    if (!gate.allowed) return rateLimited(gate.retryAfterSec);
+    const flags = providerFlags(env);
+    const fingerprint = flagsFingerprint(flags);
+    const { body, cacheState } = await cachedResolution(env,
+      resolutionKeyText("listen", params.artist,
+        { fp: fingerprint, extra: storefront(params.country) }),
+      () => resolveListenMore(params.artist,
+        { country: storefront(params.country), flags }),
+      (b) => b.degraded ? null
+        : b.status === "ok" ? "positive" : "negative");
+    return json(body, {
+      cache: outcomeCache({
+        failed: body.degraded,
+        empty: body.status !== "ok",
+        positive: CACHE_POSITIVE_DAY,
+      }),
+      headers: { "X-Encore-Cache": cacheState },
+    });
+  }
   // Global artist schedule rides this function (?schedule=1) — Vercel
   // Hobby caps at 12 serverless functions and the tree is at the cap.
   // Exact-name Songkick resolution; ambiguous/no-exact returns

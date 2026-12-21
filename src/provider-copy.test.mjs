@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   providerCopy, sourceLabel, sourceAllowed, emptyOutcome, normalizeProviders,
-  killedProviders,
+  killedProviders, listenMoreLinks,
 } from "./provider-copy.js";
 
 const ALL_OFF = { itunes: false, deezer: false, soundcloud: false, bandcamp: false };
@@ -175,4 +175,30 @@ test("killedProviders: transitions and first-sighting only", () => {
   assert.deepEqual(killedProviders(ALL_OFF, null), []);
   assert.deepEqual(killedProviders(null, { ...ALL_OFF, itunes: true }),
     ["deezer", "soundcloud", "bandcamp"]);
+});
+
+test("listenMoreLinks fallback: actual artist search, never /artists", () => {
+  const links = listenMoreLinks("Earth, Wind & Fire");
+  assert.equal(links[0].href,
+    "https://open.spotify.com/search/Earth%2C%20Wind%20%26%20Fire");
+  assert.equal(links[1].href,
+    "https://music.apple.com/us/search?term=Earth%2C%20Wind%20%26%20Fire");
+  assert.ok(links.every((l) => !l.direct && !l.href.endsWith("/artists")));
+});
+
+test("listenMoreLinks direct profiles only when canonical + flagged", () => {
+  const links = listenMoreLinks("Tyla", {
+    spotify: { href: "https://open.spotify.com/artist/3SozjO3Lat463tQICI9LcE", direct: true },
+    apple: { href: "https://music.apple.com/us/artist/tyla/1552925732", direct: true },
+  });
+  assert.equal(links[0].direct, true);
+  assert.equal(links[1].direct, true);
+  // Non-canonical or unflagged resolved hrefs fall back to search.
+  const bad = listenMoreLinks("Tyla", {
+    spotify: { href: "https://open.spotify.com/search/Tyla/artists", direct: true },
+    apple: { href: "https://music.apple.com/us/artist/tyla/1552925732", direct: false },
+  });
+  assert.equal(bad[0].href, "https://open.spotify.com/search/Tyla");
+  assert.equal(bad[1].href, "https://music.apple.com/us/search?term=Tyla");
+  assert.ok(bad.every((l) => !l.direct));
 });

@@ -186,13 +186,29 @@ export function providerCopy(providers) {
   return copy;
 }
 
-// Listen more outbound exact-artist searches. On-site full tracks stay
-// first in the UI; these links are secondary (YouTube dim/tertiary).
-export function listenMoreLinks(artist) {
-  const q = encodeURIComponent(`"${artist}"`);
+// Listen more outbound links. On-site full tracks stay first in the
+// UI; these are secondary (YouTube dim/tertiary). Direct profiles come
+// from the server resolver (?listen=1: iTunes exact/dominance Apple,
+// Wikidata Apple-ID -> MusicBrainz -> Spotify oEmbed exact) and are
+// re-validated here — only a canonical artist-profile URL counts as
+// direct, anything else falls back to a search for the actual artist
+// name (Spotify /search/<artist>, never a /artists suffix; Apple
+// search term=<artist>).
+const SPOTIFY_PROFILE_RE = /^https:\/\/open\.spotify\.com\/artist\/[A-Za-z0-9]{22}$/;
+const APPLE_PROFILE_RE = /^https:\/\/music\.apple\.com\/[a-z]{2}\/artist\/[^/?#]+\/\d+$/;
+export function listenMoreLinks(artist, resolved) {
+  const q = encodeURIComponent(String(artist ?? "").trim());
+  const direct = (link, re) =>
+    link?.direct === true && typeof link.href === "string" && re.test(link.href)
+      ? link.href : null;
+  const spotify = direct(resolved?.spotify, SPOTIFY_PROFILE_RE);
+  const apple = direct(resolved?.apple, APPLE_PROFILE_RE);
   return [
-    { label: "Spotify", href: `https://open.spotify.com/search/${q}/artists`, dim: false },
-    { label: "Apple Music", href: `https://music.apple.com/us/search?term=${q}`, dim: false },
-    { label: "YouTube", href: `https://www.youtube.com/results?search_query=${q}`, dim: true },
+    { label: "Spotify", dim: false, direct: Boolean(spotify),
+      href: spotify ?? `https://open.spotify.com/search/${q}` },
+    { label: "Apple Music", dim: false, direct: Boolean(apple),
+      href: apple ?? `https://music.apple.com/us/search?term=${q}` },
+    { label: "YouTube", dim: true, direct: false,
+      href: `https://www.youtube.com/results?search_query=${q}` },
   ];
 }

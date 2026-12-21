@@ -453,17 +453,41 @@ function dayEvents(events: ConcertEvent[], iso: string): ConcertEvent[] {
   for (const e of events) if (eventOnDay(e,iso) && !seen.has(e.id)) { seen.add(e.id); out.push(e); }
   return out;
 }
-// Listen more: on-site SoundCloud/Bandcamp full tracks stay first and
-// unchanged above this; these are outbound exact-artist searches only.
+// Listen more: on-site full tracks stay first and unchanged above
+// this; these outbound links resolve to direct artist profiles when
+// identity is corroborated server-side, else exact-artist search.
+// While resolving the pills are inert (no href) so a tap can never
+// land on a search that a direct profile was about to replace; a
+// failed resolve falls back to search links, never silence.
 function ListenMore({artist, compact=false}:{artist:string; compact?:boolean}) {
-  const links=listenMoreLinks(artist);
+  const query=useQuery({
+    queryKey:["listen-more",artist.trim().toLowerCase()],
+    enabled:artist.trim().length>0,
+    staleTime:24*60*60*1000,
+    retry:false,
+    queryFn:async()=>{
+      const res=await fetch(`/api/artist-info?artist=${encodeURIComponent(artist)}&listen=1`);
+      if(!res.ok) throw new Error(`listen ${res.status}`);
+      const body=await res.json();
+      return body?.links??null;
+    },
+  });
+  const loading=query.isPending&&query.fetchStatus!=="idle";
+  const links=listenMoreLinks(artist,query.data);
+  const pill="inline-flex min-h-9 items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition";
   return (
     <div className={compact?"flex flex-wrap items-center gap-x-2 gap-y-1":"mt-6"} aria-label={`Listen more to ${artist} outside Encore`}>
       <span className={compact?"text-xs font-bold text-[#b3b3b3]":"block text-sm font-bold"}>Listen more outside Encore</span>
-      <span className="flex flex-wrap gap-2">
-        {links.map(l=>(
-          <a key={l.label} href={l.href} target="_blank" rel="noreferrer" aria-label={`Search ${artist} on ${l.label}`}
-            className={`inline-flex min-h-9 items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition hover:border-white ${l.dim?"border-[#3a3a3a] text-[#8a8a8a]":"border-[#727272] text-white"}`}>
+      <span className="flex flex-wrap gap-2" aria-busy={loading||undefined}>
+        {links.map(l=>loading?(
+          <span key={l.label} aria-disabled="true"
+            className={`${pill} pointer-events-none border-[#3a3a3a] text-[#8a8a8a] opacity-60`}>
+            {l.label} <ExternalLink size={12}/>
+          </span>
+        ):(
+          <a key={l.label} href={l.href} target="_blank" rel="noreferrer"
+            aria-label={`${l.direct?"Open":"Search"} ${artist} on ${l.label}`}
+            className={`${pill} hover:border-white ${l.dim?"border-[#3a3a3a] text-[#8a8a8a]":"border-[#727272] text-white"}`}>
             {l.label} <ExternalLink size={12}/>
           </a>
         ))}
