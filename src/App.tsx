@@ -4471,13 +4471,15 @@ export function App() {
             </button>
           </div>
           <p className="mt-1 text-sm text-[#b3b3b3]">
-            We will email you to confirm, then only when{" "}
+            We will email you to confirm, then send the current
+            upcoming dates right away, new-date alerts when{" "}
             {updatesPrompt.generic
               ? "they announce near " + updatesPrompt.city
               : updatesScope === "venue" && updatesPrompt.venue
                 ? `${updatesPrompt.venue} announces a show`
                 : `${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
-            . No spam, unsubscribe anytime.
+            , and a weekly reminder of your favorites. No spam,
+            unsubscribe anytime.
           </p>
           {!updatesPrompt.generic && updatesPrompt.venue && (
             <div className="mt-3 flex gap-1.5" role="group" aria-label="Updates for">

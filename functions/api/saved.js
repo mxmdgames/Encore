@@ -1,6 +1,6 @@
 import { apiError, json } from "../../lib/http.js";
 import { handleAdminStats } from "../../lib/admin-stats.js";
-import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue } from "../../lib/updates-check.js";
+import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue, sendWelcomeUpdate } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
@@ -263,10 +263,24 @@ export async function onRequestPost({ request, env, fetchImpl }) {
       }
       const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
       if (action === "confirm") {
-        const { confirmed } = await confirmSubscription(store, token, fetchImpl); if (confirmed) countStats(store,{signups_confirmed:1},{fetchImpl}).catch(()=>{});
+        const { confirmed, emailHash } = await confirmSubscription(store, token, fetchImpl);
+        let welcome = "none";
+        if (confirmed) {
+          countStats(store,{signups_confirmed:1},{fetchImpl}).catch(()=>{});
+          // Immediate update: current upcoming dates for the
+          // just-confirmed favorites, right now. Failure keeps
+          // welcomePending set; the daily checker retries.
+          welcome = await sendWelcomeUpdate({
+            store, env, emailHash, fetchImpl,
+          }).catch(() => "threw");
+          await countStats(store, { [`email_welcome_${welcome}`]: 1 },
+            { fetchImpl }).catch(() => {});
+        }
         if (wantsHtml)
           return htmlPage(`<p>${confirmed
-            ? "You're confirmed — we'll email you when new dates are announced."
+            ? welcome === "sent"
+              ? "You're confirmed — check your email for the current upcoming dates for your favorites. We'll also email new-date alerts and a weekly favorites reminder."
+              : "You're confirmed — we'll email you the current upcoming dates for your favorites, new-date alerts as they are announced, and a weekly favorites reminder."
             : "That link didn't match a pending subscription — it may already be confirmed."}</p>`);
         return json({ ok: true, confirmed });
       }
