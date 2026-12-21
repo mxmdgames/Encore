@@ -1,4 +1,5 @@
 import { apiError, json } from "../../lib/http.js";
+import { handleAdminStats } from "../../lib/admin-stats.js";
 import { cronAuthorized, runUpdatesCheck, sendConfirmationIfDue } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
@@ -20,6 +21,8 @@ import {
 //   POST /api/saved?updates=confirm       -> activate (token in body)
 //   GET  /api/saved?updates=unsubscribe&token= -> confirm page
 //   POST /api/saved?updates=unsubscribe   -> delete (token in body)
+//   GET  /api/saved?updates=admin-stats   -> aggregate counters,
+//        admin bearer token only (lib/admin-stats.js)
 // Emails live only in the Upstash store (lib/updates.js); without
 // its env vars every updates action 503s and the client prompt
 // never appears. Nothing here logs or returns an email address.
@@ -84,9 +87,11 @@ async function windowGate(store, request, scope, env, { limit, windowSec }, fetc
   return chargeWindowCounter(store, `${scope}:ip:${id}`, { limit, windowSec }, fetchImpl);
 }
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, fetchImpl }) {
   const url = new URL(request.url);
   const action = url.searchParams.get("updates");
+  if (action === "admin-stats")
+    return handleAdminStats({ request, env, fetchImpl });
   if (action === "check") {
     // Daily cron only (vercel.json). Requires CRON_SECRET env;
     // Vercel cron sends it as a Bearer token. Never public.
