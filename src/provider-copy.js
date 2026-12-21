@@ -185,3 +185,14 @@ export function providerCopy(providers) {
   };
   return copy;
 }
+
+// Listen more outbound exact-artist searches. On-site full tracks stay
+// first in the UI; these links are secondary (YouTube dim/tertiary).
+export function listenMoreLinks(artist) {
+  const q = encodeURIComponent(`"${artist}"`);
+  return [
+    { label: "Spotify", href: `https://open.spotify.com/search/${q}/artists`, dim: false },
+    { label: "Apple Music", href: `https://music.apple.com/us/search?term=${encodeURIComponent(artist)}`, dim: false },
+    { label: "YouTube", href: `https://www.youtube.com/results?search_query=${q}`, dim: true },
+  ];
+}

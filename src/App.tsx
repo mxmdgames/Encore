@@ -66,6 +66,7 @@ import {
   providerCopy,
   sourceAllowed,
   sourceLabel,
+  listenMoreLinks,
   type ProviderFlags,
 } from "./provider-copy.js";
 import {
@@ -426,6 +427,51 @@ function isoOf(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+// Rolling 30-day grid: event dates are venue-local date strings, so
+// bucket by string compare. Multi-day festivals (up to 14 days) show
+// on each day; overnight parties stay on their start night. The same
+// predicate drives cell counts and the clicked day list, so they match.
+function phoenixTodayIso(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Phoenix", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  } catch { return isoOf(new Date()); }
+}
+function addDaysIso(iso: string, days: number): string {
+  const [y=1970,m=1,d=1]=iso.split("-").map(Number);
+  const dt=new Date(y,m-1,d+days);
+  return isoOf(dt);
+}
+function eventOnDay(e: ConcertEvent, iso: string): boolean {
+  if (e.date===iso) return true;
+  if (!e.isFestival || !e.endDate || e.endDate<=e.date) return false;
+  if (iso<e.date || iso>e.endDate) return false;
+  const span=(Date.parse(e.endDate)-Date.parse(e.date))/86400000;
+  return span<=14;
+}
+function dayEvents(events: ConcertEvent[], iso: string): ConcertEvent[] {
+  const seen=new Set<string>(); const out:ConcertEvent[]=[];
+  for (const e of events) if (eventOnDay(e,iso) && !seen.has(e.id)) { seen.add(e.id); out.push(e); }
+  return out;
+}
+// Listen more: on-site SoundCloud/Bandcamp full tracks stay first and
+// unchanged above this; these are outbound exact-artist searches only.
+function ListenMore({artist, compact=false}:{artist:string; compact?:boolean}) {
+  const links=listenMoreLinks(artist);
+  return (
+    <div className={compact?"flex flex-wrap items-center gap-x-2 gap-y-1":"mt-6"} aria-label={`Listen more to ${artist} outside Encore`}>
+      <span className={compact?"text-xs font-bold text-[#b3b3b3]":"block text-sm font-bold"}>Listen more outside Encore</span>
+      <span className="flex flex-wrap gap-2">
+        {links.map(l=>(
+          <a key={l.label} href={l.href} target="_blank" rel="noreferrer" aria-label={`Search ${artist} on ${l.label}`}
+            className={`inline-flex min-h-9 items-center gap-1 rounded-full border px-3 py-1 text-xs font-bold transition hover:border-white ${l.dim?"border-[#3a3a3a] text-[#8a8a8a]":"border-[#727272] text-white"}`}>
+            {l.label} <ExternalLink size={12}/>
+          </a>
+        ))}
+      </span>
+    </div>
+  );
+}
+
 type DatePreset = "all" | "tonight" | "weekend" | "week" | "month" | "custom";
 
 function presetRange(preset: DatePreset): { start: string | null; end: string | null } {
@@ -742,7 +788,9 @@ export function App() {
   );
   const [playIntent] = useState(() => Boolean(nightLink?.play));
   const [view, setView] = useState<"home" | "saved">("home");
-  const [browseMode, setBrowseMode] = useState<"cards"|"calendar">(()=>{try{return localStorage.getItem("encore-browse-mode")==="calendar"?"calendar":"cards"}catch{return "cards"}});
+  const [browseMode, setBrowseMode] = useState<"cards"|"calendar"|"grid30">(()=>{try{const v=localStorage.getItem("encore-browse-mode");return v==="calendar"||v==="grid30"?v:"cards"}catch{return "cards"}});
+  const [gridOffset, setGridOffset] = useState(0);
+  const [gridDay, setGridDay] = useState<string|null>(null);
   const [openEvent, setOpenEvent] = useState<ConcertEvent | null>(null);
   useEffect(() => { countEvent("browses"); }, []);
   useEffect(() => { if (openEvent) countEvent("detail_views"); }, [openEvent?.id]);
@@ -4012,8 +4060,46 @@ export function App() {
                     <div className="mt-3 flex items-center gap-2" role="group" aria-label="Browse view">
                       <Chip active={browseMode==="cards"} onClick={()=>{setBrowseMode("cards");try{localStorage.setItem("encore-browse-mode","cards")}catch{}}}>Cards</Chip>
                       <Chip active={browseMode==="calendar"} onClick={()=>{setBrowseMode("calendar");try{localStorage.setItem("encore-browse-mode","calendar")}catch{}}}><CalendarDays size={14} className="mr-1 inline" />Calendar list · all venues</Chip>
+                      <Chip active={browseMode==="grid30"} onClick={()=>{setBrowseMode("grid30");try{localStorage.setItem("encore-browse-mode","grid30")}catch{}}}>30 days</Chip>
                     </div>
-                    {browseMode==="calendar" ? (
+                    {browseMode==="grid30" ? (()=>{ const start=addDaysIso(phoenixTodayIso(),gridOffset); const days=Array.from({length:30},(_,i)=>addDaysIso(start,i)); const sel=gridDay && days.includes(gridDay)?gridDay:null; const selEvents=sel?dayEvents(events,sel):[]; return (
+                      <div className="mt-2" aria-label="30 day concert calendar">
+                        <div className="flex items-center justify-between gap-2 py-2">
+                          <button type="button" disabled={gridOffset===0} onClick={()=>{setGridOffset(o=>Math.max(0,o-30));setGridDay(null)}} className="rounded-full border border-[#727272] px-3 py-1.5 text-xs font-bold disabled:opacity-40">Previous 30</button>
+                          <span className="text-sm font-extrabold">{fmtDate(days[0])} – {fmtDate(days[29])}</span>
+                          <button type="button" onClick={()=>{setGridOffset(o=>o+30);setGridDay(null)}} className="rounded-full border border-[#727272] px-3 py-1.5 text-xs font-bold">Next 30</button>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-7">
+                          {days.map(iso=>{ const list=dayEvents(events,iso); const fest=list.some(e=>e.isFestival); const [yy=1970,mm=1,dd=1]=iso.split("-").map(Number); const dt=new Date(yy,mm-1,dd); return (
+                            <button key={iso} type="button" onClick={()=>setGridDay(sel===iso?null:iso)} aria-pressed={sel===iso} aria-label={`${fmtDate(iso)}, ${list.length} shows`}
+                              className={`min-h-[64px] rounded-lg p-1.5 text-left transition ${sel===iso?"bg-[#1db954] text-black":list.length?"bg-[#282828] hover:bg-[#333]":"bg-[#181818] text-[#8a8a8a]"}`}>
+                              <span className="block text-[10px] font-bold uppercase">{dt.toLocaleDateString("en-US",{weekday:"short"})}</span>
+                              <span className="block text-base leading-tight font-extrabold">{dd}</span>
+                              <span className="block text-[11px] font-medium">{list.length?`${list.length} show${list.length===1?"":"s"}`:"—"}{fest?" ●":""}</span>
+                            </button>);})}
+                        </div>
+                        {sel && (
+                          <section aria-label={fmtDate(sel)} className="mt-3">
+                            <h3 className="py-2 text-sm font-extrabold">{fmtDate(sel)} <span className="font-medium text-[#b3b3b3]">· {selEvents.length} show{selEvents.length===1?"":"s"}</span></h3>
+                            {selEvents.length===0 ? <p className="py-3 text-sm text-[#b3b3b3]">No shows this day with your current filters.</p> : (
+                            <ul className="divide-y divide-white/10">
+                              {selEvents.map(e=>(
+                                <li key={e.id} className="flex items-center gap-3 py-3">
+                                  <button type="button" onClick={()=>playCard(e)} onPointerDown={()=>prefetchArtistIntent(e.artist)} aria-label={`Play ${e.artist}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+                                    {nowPlaying?.event.id===e.id && nowPlaying.playing ? <Pause size={18} fill="currentColor"/> : cardLoadingId===e.id ? <RefreshCw size={18} className="animate-spin"/> : <Play size={18} fill="currentColor" className="ml-0.5"/>}
+                                  </button>
+                                  <button type="button" onClick={()=>setOpenEvent(e)} className="min-w-0 flex-1 text-left">
+                                    <span className="block truncate font-bold">{e.artist}{e.isFestival?" · Festival":""}</span>
+                                    <span className="block truncate text-sm text-[#b3b3b3]">{fmtTime(e.time)?`${fmtTime(e.time)} · `:""}{venueLabel(e)}{e.city?` · ${e.city}`:""}{e.price?` · ${e.priceFrom?"from ":""}${fmtPrice(e.price)}`:""}</span>
+                                    <span className="block text-xs text-[#1db954]">Tap show to hear the lineup</span>
+                                  </button>
+                                  <button type="button" onClick={()=>toggleSaved.mutate(e)} aria-label={isSavedEvent(e)?`Unsave ${e.artist}`:`Save ${e.artist}`} className="flex h-11 w-11 shrink-0 items-center justify-center text-[#b3b3b3]"><Heart size={19} fill={isSavedEvent(e)?"#1db954":"none"} className={isSavedEvent(e)?"text-[#1db954]":""}/></button>
+                                </li>
+                              ))}
+                            </ul>)}
+                          </section>
+                        )}
+                      </div>);})() : browseMode==="calendar" ? (
                       <div className="mt-2" aria-label="Concert calendar, all venues">
                         {Object.entries(events.slice(0,visibleCount).reduce<Record<string,ConcertEvent[]>>((acc,e)=>{(acc[e.date]??=[]).push(e);return acc},{})).sort(([a],[b])=>a.localeCompare(b)).map(([date,dayEvents])=>(
                           <section key={date} aria-label={fmtDate(date)}>
@@ -4066,7 +4152,7 @@ export function App() {
                       ))}
                     </div>
                     )}
-                    {events.length > visibleCount && (
+                    {browseMode!=="grid30" && events.length > visibleCount && (
                       <div className="mt-6 text-center">
                         <button
                           type="button"
@@ -4582,6 +4668,9 @@ export function App() {
               {currentTrack.source} ↗
             </a>
           </p>
+        )}
+        {nowPlaying && currentTrack && (
+          <div className="px-3 pb-1 sm:px-4"><ListenMore artist={currentTrack.artist} compact /></div>
         )}
         <nav
           aria-label="Main"
@@ -5243,6 +5332,7 @@ function ArtistSection({
               ))}
             </ol>
           )}
+          <div className="px-2 pt-2"><ListenMore artist={artist} compact /></div>
         </div>
       )}
     </section>
@@ -6065,6 +6155,7 @@ function EventDetail({
           </>
         )}
 
+        {!multiArtist && <ListenMore artist={event.artist} />}
         {(visibleInfo?.genre ||
           mapsLinks(event) ||
           isPlaceholderVenue(event.venue) ||
