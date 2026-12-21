@@ -255,8 +255,12 @@ export async function onRequestPost({ request, env, fetchImpl }) {
     // token check against the same store still gates the action,
     // and blocking a legitimate unsubscribe is the worse failure.
     try {
+      // One-click unsubscribe POSTs come from mail-provider
+      // shared IPs (RFC 8058), so unsubscribe gets a higher IP
+      // ceiling; the per-token gate below still bounds abuse.
       const ipGate = await windowGate(store, request, action, env,
-        { limit: 20, windowSec: 3600 }, fetchImpl);
+        { limit: action === "unsubscribe" ? 100 : 20, windowSec: 3600 },
+        fetchImpl);
       if (!ipGate.allowed) return rateLimited(ipGate.retryAfterSec);
     } catch { /* fail open, see above */ }
     const token = await readToken(request, url);
