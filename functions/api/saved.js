@@ -1,7 +1,7 @@
 import { apiError, json } from "../../lib/http.js";
 import { cronAuthorized, runUpdatesCheck, sendConfirmationIfDue } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
-import { runUsageReport } from "../../lib/usage-meter.js";
+import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
   callerWindowId, chargeWindowCounter,
@@ -156,6 +156,14 @@ export async function onRequestPost({ request, env, fetchImpl }) {
   const url = new URL(request.url);
   const action = url.searchParams.get("updates");
   const store = updatesStore(env);
+  if (action === "count") {
+    if (!sameSite(request)) return apiError(403, "forbidden", "Cross-site refused");
+    const body = await request.json().catch(() => ({}));
+    const k = ["browses","detail_views","saves","unsaves"].includes(body?.k) ? body.k : null;
+    if (k && store && request.headers.get("dnt") !== "1")
+      await countStats(store, { [k]: 1 }, { fetchImpl });
+    return json({ ok: true });
+  }
   if (action === "subscribe") {
     if (!store) return unconfigured();
     if (!sameSite(request))
@@ -186,7 +194,7 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         `subscribe:email:${emailHash.slice(0, 32)}`,
         { limit: 5, windowSec: 3600 }, fetchImpl);
       if (!emailGate.allowed) return rateLimited(emailGate.retryAfterSec);
-      await subscribe(store, valid, fetchImpl);
+      await subscribe(store, valid, fetchImpl); countStats(store,{signups_submitted:1},{fetchImpl}).catch(()=>{});
       // Confirmation goes out immediately (UI says "check your
       // email"); cadence-gated inside, daily checker is the
       // retry path. Failure never changes the constant response.
@@ -223,7 +231,7 @@ export async function onRequestPost({ request, env, fetchImpl }) {
       }
       const wantsHtml = (request.headers.get("accept") ?? "").includes("text/html");
       if (action === "confirm") {
-        const { confirmed } = await confirmSubscription(store, token, fetchImpl);
+        const { confirmed } = await confirmSubscription(store, token, fetchImpl); if (confirmed) countStats(store,{signups_confirmed:1},{fetchImpl}).catch(()=>{});
         if (wantsHtml)
           return htmlPage(`<p>${confirmed
             ? "You're confirmed — we'll email you when new dates are announced."

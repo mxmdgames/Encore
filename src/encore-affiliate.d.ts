@@ -3,3 +3,4 @@ export function affiliateHref(url: string, seller: string | null | undefined, co
 export const anyAffiliate: (config?: Record<string, string | undefined>) => boolean;
 export const PAID_LINK_DISCLOSURE: string;
 export const AFFILIATE_CONFIG: Record<string, string | undefined>;
+export function outHref(url: string, seller: string | null | undefined, surface: string): string;

@@ -39,7 +39,8 @@ import { api, sourceDisclosureLines, type ApiResponse } from "./api";
 import { ENCORE_BUILD } from "./build-id.generated";
 import { isPlaceholderVenue, mapsLinks } from "./encore-maps";
 import { marketplaceTicketSearch } from "./encore-marketplace.js";
-import { affiliateHref, anyAffiliate, AFFILIATE_CONFIG, PAID_LINK_DISCLOSURE } from "./encore-affiliate.js";
+import { affiliateHref, anyAffiliate, AFFILIATE_CONFIG, PAID_LINK_DISCLOSURE, outHref } from "./encore-affiliate.js";
+import { countEvent } from "./encore-count.js";
 import { fmtAsOf } from "./encore-asof.js";
 import {
   distanceBadge, radiusClause, radiusCountLine, radiusSentence,
@@ -742,6 +743,8 @@ export function App() {
   const [playIntent] = useState(() => Boolean(nightLink?.play));
   const [view, setView] = useState<"home" | "saved">("home");
   const [openEvent, setOpenEvent] = useState<ConcertEvent | null>(null);
+  useEffect(() => { countEvent("browses"); }, []);
+  useEffect(() => { if (openEvent) countEvent("detail_views"); }, [openEvent?.id]);
   const [datePreset, setDatePreset] = useState<DatePreset>(() =>
     whenRange(nightLink?.when)
       ? "custom"
@@ -1081,7 +1084,7 @@ export function App() {
   );
   const toggleSaved = {
     mutate: (event: ConcertEvent) => {
-      const result = toggleSavedLocal({ event });
+      const result = toggleSavedLocal({ event }); countEvent(result.saved ? "saves" : "unsaves");
       setSavedEvents(listSavedLocal().events as ConcertEvent[]);
       setSavedQuarantined(savedStatus().quarantined);
       if (result.saved && claimPrompt()) {
@@ -3385,7 +3388,7 @@ export function App() {
                             </button>
                           )}
                           <a
-                            href={affiliateHref(e.url, e.ticketSource ?? e.source, AFFILIATE_CONFIG).href}
+                            href={outHref(e.url, e.ticketSource ?? e.source, "schedule")}
                             target="_blank"
                             rel={affiliateHref(e.url, e.ticketSource ?? e.source, AFFILIATE_CONFIG).paid ? "sponsored noopener noreferrer" : "noopener noreferrer"}
                             className="flex shrink-0 items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black transition hover:scale-[1.03]"
@@ -5695,7 +5698,7 @@ function EventDetail({
           </button>
           <div className="flex min-w-0 flex-col items-start gap-2.5">
             <a
-              href={affiliateHref(event.url, ticketSource, AFFILIATE_CONFIG).href}
+              href={outHref(event.url, ticketSource, "detail")}
               target="_blank"
               rel={affiliateHref(event.url, ticketSource, AFFILIATE_CONFIG).paid ? "sponsored noopener noreferrer" : "noreferrer"}
               className="flex max-w-full items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-bold whitespace-nowrap text-black transition hover:scale-[1.03]"
@@ -6106,7 +6109,7 @@ function EventDetail({
           })()}
           {event.priceUrl && event.price !== null && event.priceSource && (
             <a
-              href={affiliateHref(event.priceUrl, event.priceSource, AFFILIATE_CONFIG).href}
+              href={outHref(event.priceUrl, event.priceSource, "price_pill")}
               target="_blank"
               rel={affiliateHref(event.priceUrl, event.priceSource, AFFILIATE_CONFIG).paid ? "sponsored noopener noreferrer" : "noreferrer"}
               className="flex items-center gap-2 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold transition hover:border-white"

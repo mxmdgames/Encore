@@ -31,3 +31,6 @@ export const AFFILIATE_CONFIG = {
   "TicketWeb": env.VITE_ENCORE_AFF_TICKETWEB,
   "JamBase": env.VITE_ENCORE_AFF_JAMBASE,
 };
+
+const SLUGS={"StubHub":"stubhub","Vivid Seats":"vivid-seats","Ticketmaster":"ticketmaster","SeatGeek":"seatgeek","Eventbrite":"eventbrite","Dice":"dice","Songkick":"songkick","TicketWeb":"ticketweb","JamBase":"jambase"};
+export const outHref=(url,seller,surface)=>`/out/${SLUGS[seller]??"other"}/${surface}?u=${encodeURIComponent(url)}`;

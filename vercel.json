@@ -15,6 +15,10 @@
   },
   "rewrites": [
     {
+      "source": "/out/:seller/:surface",
+      "destination": "/api/not-found?out_seller=:seller&out_surface=:surface"
+    },
+    {
       "source": "/privacy",
       "destination": "/privacy.html"
     },
@@ -25,6 +29,30 @@
     {
       "source": "/disclosure",
       "destination": "/disclosure.html"
+    },
+    {
+      "source": "/phoenix",
+      "destination": "/api/not-found?seo=phoenix"
+    },
+    {
+      "source": "/phoenix/tonight",
+      "destination": "/api/not-found?seo=phoenix-tonight"
+    },
+    {
+      "source": "/phoenix/this-weekend",
+      "destination": "/api/not-found?seo=phoenix-weekend"
+    },
+    {
+      "source": "/venue/:slug",
+      "destination": "/api/not-found?seo=venue&slug=:slug"
+    },
+    {
+      "source": "/robots.txt",
+      "destination": "/api/not-found?seo=robots"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/api/not-found?seo=sitemap"
     },
     {
       "source": "/((?!api/).*)",
