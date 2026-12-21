@@ -31,6 +31,10 @@
       "destination": "/disclosure.html"
     },
     {
+      "source": "/submit",
+      "destination": "/submit.html"
+    },
+    {
       "source": "/phoenix",
       "destination": "/api/not-found?seo=phoenix"
     },

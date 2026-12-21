@@ -571,9 +571,9 @@ test("saved validation2 drift pin: state table + image hosts mirror server", asy
   }
   // Image host union is exactly the server's, and each host is kept.
   const union = [...new Set(Object.values(IMAGE_HOSTS).flat())];
-  // 9 since TicketWeb (www.ticketweb.com) + Ticketmaster (s1.ticketm.net)
-  // image hosts joined the server table; client mirror updated 2026-12-15.
-  assert.equal(union.length, 9);
+  // 10 since venue calendars (images.squarespace-cdn.com) joined
+  // 2026-12-21; client mirror updated in the same change.
+  assert.equal(union.length, 10);
   for (const host of union) {
     assert.equal(safeImageSrc(`https://${host}/x.jpg`), `https://${host}/x.jpg`, host);
   }

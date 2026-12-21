@@ -4317,7 +4317,7 @@ export function App() {
                 )}
                 <p>
                   Show, artist, and ticket information comes from third-party sources (Songkick,
-                  Eventbrite, StubHub, JamBase, Dice, TicketWeb; listed prices via Dice,
+                  Eventbrite, StubHub, JamBase, Dice, TicketWeb, and venue calendars; listed prices via Dice,
                   lowest resale prices via Vivid Seats
                   {providerCopy(providersSeen).homeFooter
                     ? `; ${providerCopy(providersSeen).homeFooter}`
@@ -4338,6 +4338,8 @@ export function App() {
                   <a href="/terms" className="underline hover:text-white">Terms</a>
                   {" · "}
                   <a href="/disclosure" className="underline hover:text-white">Affiliate disclosure</a>
+                  {" · "}
+                  <a href="/submit" className="underline hover:text-white">Submit a show</a>
                 </p>
                 <p className="mt-1">Encore · build {ENCORE_BUILD}</p>
                 {eventsQuery.data ? (

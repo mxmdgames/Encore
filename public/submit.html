@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Submit a show — Encore</title><style>
+body{margin:0;background:#121212;color:#e5e5e5;font-family:system-ui,sans-serif;line-height:1.6}
+main{max-width:560px;margin:0 auto;padding:32px 20px 64px}
+a{color:#1db954}h1{font-size:28px}.muted{color:#a3a3a3;font-size:14px}
+label{display:block;margin:16px 0 4px;font-weight:700;font-size:14px}
+input{width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #333;background:#1c1c1c;color:#fff;font-size:16px}
+button{margin-top:24px;background:#1db954;border:0;border-radius:999px;padding:14px 28px;font-weight:800;font-size:16px;cursor:pointer}
+.hp{position:absolute;left:-9999px;opacity:0}
+#msg{margin-top:16px;font-weight:700}
+</style></head><body><main>
+<p><a href="/">← Encore</a></p>
+<h1>Submit a show</h1>
+<p>Door shows, donation shows, and local bills often never reach the big listing sites. If you run a venue or promote shows, send us yours. Every submission is reviewed by a person before it appears on Encore. Your contact email is only used to verify the show and is never shown publicly.</p>
+<form id="f">
+<label>Artist or show name<input name="artist" required maxlength="120" autocomplete="off"></label>
+<label>Venue<input name="venue" required maxlength="120" autocomplete="off"></label>
+<label>City<input name="city" required maxlength="80" autocomplete="off"></label>
+<label>State (2 letters)<input name="state" required maxlength="2" autocomplete="off"></label>
+<label>Date<input name="date" type="date" required></label>
+<label>Start time (optional)<input name="time" type="time"></label>
+<label>Link to the show or venue page (optional)<input name="link" type="url" placeholder="https://"></label>
+<label>Your contact email<input name="contact" type="email" required maxlength="254"></label>
+<input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
+<button type="submit">Submit for review</button>
+<p id="msg" role="status"></p>
+</form>
+<p class="muted">Run a venue with a public calendar page? Email <a href="mailto:hello@encoreroo.com">hello@encoreroo.com</a> and we can read it directly, so your shows stay current on their own.</p>
+<script>
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const msg = document.getElementById('msg');
+  const data = Object.fromEntries(new FormData(e.target).entries());
+  msg.textContent = 'Sending...';
+  try {
+    const res = await fetch('/api/saved?updates=submit-show', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (res.ok) {
+      msg.textContent = 'Got it. Your show is in the review queue. Thank you for keeping local music visible.';
+      e.target.reset();
+    } else {
+      msg.textContent = body?.error?.message || 'That did not go through. Check the fields and try again.';
+    }
+  } catch {
+    msg.textContent = 'That did not go through. Check your connection and try again.';
+  }
+});
+</script>
+</main></body></html>

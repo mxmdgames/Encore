@@ -256,6 +256,7 @@ export const EVENT_SOURCES = [
   ["jambase", "JamBase"],
   ["dice", "Dice"],
   ["ticketweb", "TicketWeb"],
+  ["venue", "Venue calendars"],
 ];
 
 // Scope-limit reasons + classification precedence live in
@@ -1060,7 +1061,7 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
     getArtistImages: async ({ artists }) => {
       const list = uniqArtists(artists, 36);
       if (!list.length) return { images: [] };
-      // UNOPTIMIZED (Kim, 2026-12-15): batch/resolution-cached photo
+      // UNOPTIMIZED (the owner, 2026-12-15): batch/resolution-cached photo
       // path broke rendering on iPhone; back to the pre-optimization
       // per-artist GET fan-out that worked. Working photos beat
       // efficient photos.

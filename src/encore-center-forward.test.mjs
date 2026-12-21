@@ -19,8 +19,7 @@ const metro = { radiusApplied: false, radiusMiles: null,
   festivalRadiusMiles: null, centerBasis: "none" };
 const empty = (radius) => jsonRes({ status: "empty", events: [],
   degraded: false, notes: [], ...radius });
-const SLUGS = ["songkick", "ticketmaster", "eventbrite", "stubhub",
-  "jambase", "dice"];
+const SLUGS = ["songkick", "eventbrite", "stubhub", "jambase", "dice", "ticketweb", "venue"];
 
 async function run(args, radius = applied) {
   const calls = [];
@@ -73,7 +72,7 @@ test("T3 tripwire table: omit both params, metro aggregate, gate null", async ()
   for (const [label, coords] of cases) {
     const { calls, result } = await run(
       { city: "Denver", state: "CO", ...coords }, metro);
-    assert.equal(calls.length, 6, label);
+    assert.equal(calls.length, SLUGS.length, label);
     for (const url of calls) {
       assert.ok(!url.includes("lat="), `${label}: ${url}`);
       assert.ok(!url.includes("lng="), `${label}: ${url}`);

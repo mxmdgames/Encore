@@ -50,7 +50,8 @@ export const REMOVED_TOKENS = [
   "jambase_festivals", "jambase_suburbs", "allNotCovered",
 ];
 
-// Exactly the wired lanes, in fan-out order (seven since TicketWeb
+// Exactly the wired lanes, in fan-out order (eight since venue calendars
+// joined 2026-12-21; seven since TicketWeb
 // replaced the IP-blocked Ticketmaster lane in the client fanout,
 // 2026-12-15; ticketmaster dispatch remains for direct calls). Both
 // LANES tables (observability allowlist, adapters dispatch) and every
@@ -58,7 +59,7 @@ export const REMOVED_TOKENS = [
 // producer is a dead series (zz-dead-branches).
 export const SIX_LANES = [
   "songkick", "ticketmaster", "eventbrite", "stubhub", "jambase", "dice",
-  "ticketweb",
+  "ticketweb", "venue",
 ];
 
 // Exact, justified exceptions. Anything not listed here fails.

@@ -23,7 +23,7 @@ import {
 
 beforeEach(() => { resetCountersForTest(); _resetStateForTest(); });
 
-const SCOPE = ["no_metro", "no_dice_city", "state_required", "slug_state_mismatch"];
+const SCOPE = ["no_metro", "no_dice_city", "state_required", "slug_state_mismatch", "no_venue_calendar"];
 // Pure-scope evidence notes per reason: wrong_state_rows is
 // informational only on empty + slug_state_mismatch.
 const pureNotes = (reason) =>
@@ -149,7 +149,8 @@ const laneApi = (slug, body) => createApi({
 });
 const LANE_FOR = {
   no_metro: ["songkick", "Songkick"],
-  slug_state_mismatch: ["ticketmaster", "Ticketmaster"],
+  slug_state_mismatch: ["jambase", "JamBase"], // envelope-reason fixture; TM lane retired
+  no_venue_calendar: ["venue", "Venue calendars"],
   state_required: ["eventbrite", "Eventbrite"],
   no_dice_city: ["dice", "Dice"],
 };

@@ -5,6 +5,9 @@ import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
+  storeSubmission, validateSubmission,
+} from "../../lib/submit-show.js";
+import {
   callerWindowId, chargeWindowCounter,
 } from "../../lib/rate-limit.js";
 import {
@@ -198,6 +201,35 @@ export async function onRequestPost({ request, env, fetchImpl }) {
     if (k && store && request.headers.get("dnt") !== "1")
       await countStats(store, { [k]: 1 }, { fetchImpl });
     return json({ ok: true });
+  }
+  if (action === "submit-show") {
+    // Venue/promoter show submission for review (phase 1: stored,
+    // never auto-published; contact info never public).
+    if (!store) return unconfigured();
+    if (!sameSite(request))
+      return apiError(403, "forbidden", "Cross-site refused");
+    if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? ""))
+      return apiError(415, "validation", "Content-Type must be application/json");
+    try {
+      const gate = await windowGate(store, request, "submit-show", env,
+        { limit: 5, windowSec: 3600 }, fetchImpl);
+      if (!gate.allowed) return rateLimited(gate.retryAfterSec);
+    } catch {
+      return apiError(502, "store_unavailable", "Couldn't save that — try again");
+    }
+    let body;
+    try { body = await request.json(); }
+    catch { return apiError(400, "validation", "Invalid JSON"); }
+    const valid = validateSubmission(body);
+    if (valid.honeypot) return json({ ok: true }); // silent drop
+    if (valid.error) return apiError(400, "validation", valid.error);
+    try {
+      await storeSubmission(store, valid.submission, fetchImpl);
+      await countStats(store, { shows_submitted: 1 }, { fetchImpl }).catch(() => {});
+      return json({ ok: true, status: "pending-review" });
+    } catch {
+      return apiError(502, "store_unavailable", "Couldn't save that — try again");
+    }
   }
   if (action === "subscribe") {
     if (!store) return unconfigured();

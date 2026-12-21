@@ -143,3 +143,21 @@ Anything we change, verify we do not break anything.
   JamBase artist schedule section the live site has.
 - No personal info in code, commits, or the site. Location is
   never stored. Saved Shows are localStorage only.
+
+## Venue calendars and submit-a-show
+
+- Registry: `lib/venue-calendars.js` (canonical name, aliases,
+  coordinates, metro cities, feed type). Structured feeds only
+  (Squarespace event-list HTML, iCal, schema.org JSON-LD);
+  robots.txt is checked before every fetch and disallowed formats
+  are never requested. Never scrape Facebook/Instagram/HappeningNext.
+- Kill switches: `ENCORE_VENUE_CALENDARS=off` (whole lane),
+  `ENCORE_VENUE_CAL_<SLUG>=off` (one venue).
+- A venue with no structured calendar stays in the registry with
+  `feed: null` (honest no-feed status in the admin watchlist);
+  its shows arrive via `/submit` (stored pending-review in Redis,
+  contact info server-side only, nothing auto-publishes).
+- Adding a venue: registry entry + feed parser coverage in
+  `lib/venue-calendars.test.mjs`, then verify live browse/calendar
+  counts against the venue's own calendar and check dedupe against
+  the ticketed lanes.

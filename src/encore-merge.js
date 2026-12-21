@@ -10,6 +10,7 @@
 // venue tokens (PV-43/PV-44): merge choice only, never stored-data
 // healing (that is Tier S in encore-saved-local.js).
 import { isPlaceholderVenue } from "./encore-placeholder-venue.js";
+import { canonicalVenueName } from "../lib/venue-calendars.js";
 
 export const norm = (s) =>
   String(s ?? "")
@@ -247,7 +248,7 @@ export function mergeEvents(a, b) {
   };
 }
 
-const SOURCE_RANK = { Songkick: 0, Dice: 1, Ticketmaster: 2, TicketWeb: 2, StubHub: 3, JamBase: 4, Eventbrite: 5 };
+const SOURCE_RANK = { Songkick: 0, Dice: 1, Ticketmaster: 2, TicketWeb: 2, StubHub: 3, JamBase: 4, Eventbrite: 5, "Venue calendars": 6 };
 
 const venueTokens = (v) =>
   isPlaceholderVenue(v) ? new Set()
@@ -278,7 +279,7 @@ export function dedupeEvents(events) {
       // Null city is unknown, not same-city (§5.4).
       return Boolean(ca) && ca === cb;
     }
-    if (norm(a.venue) === norm(b.venue)) return true;
+    if (norm(canonicalVenueName(a.venue)) === norm(canonicalVenueName(b.venue))) return true;
     const vt1 = venueTokens(a.venue);
     const vt2 = venueTokens(b.venue);
     const inter = [...vt1].filter((t) => vt2.has(t)).length;
@@ -293,7 +294,7 @@ export function dedupeEvents(events) {
   // literal key alone would split those (zz-dedupe-pass1-applied-1850).
   const showKey = (e) => {
     const mins = timeMins(e.time);
-    return [stripThe(e.artist), e.date, norm(e.venue),
+    return [stripThe(e.artist), e.date, norm(canonicalVenueName(e.venue)),
       mins === null ? "notime" : Math.floor(mins / 90),
       norm(e.city), String(e.state ?? "").trim().toUpperCase()].join("|");
   };

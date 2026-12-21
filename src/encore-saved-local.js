@@ -226,6 +226,9 @@ const SOURCE_HOSTS = {
   dice: ["dice.fm", "www.dice.fm"],
   ticketweb: ["ticketweb.com", "www.ticketweb.com"],
   vividseats: ["vividseats.com", "www.vividseats.com"],
+  // Venue calendars lane (source "Venue calendars" -> venuecalendars):
+  // curated registry hosts only, mirrors server EVENT_HOSTS.venue.
+  venuecalendars: ["yuccatap.com", "www.yuccatap.com"],
 };
 const ALL_EVENT_HOSTS = Object.values(SOURCE_HOSTS).flat();
 const PRICE_HOSTS = ["vividseats.com", "www.vividseats.com"];
@@ -300,6 +303,7 @@ const IMAGE_HOSTS = [
   // Server IMAGE_HOSTS union members that were missing here, so saved
   // TicketWeb/Ticketmaster shows silently lost their artwork on save:
   "www.ticketweb.com", "s1.ticketm.net",
+  "images.squarespace-cdn.com",
 ];
 // Placeholder test is pathname-segment-anchored (never host/query/
 // fragment): a segment, extension stripped, must be exactly a head

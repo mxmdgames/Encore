@@ -19,9 +19,18 @@ and audio are resolved at runtime, in the app, per city.
   are handled by coordinates and distance tiers, not city-name
   matching, so a festival filed under a neighboring town still shows
   up in the metro browse.
-- **Six live event sources** merged and deduplicated at runtime:
-  Songkick, JamBase, TicketWeb, Eventbrite, Dice, and StubHub
-  (link-only), with Vivid Seats resale-price enrichment. A source
+- **Seven live event sources** merged and deduplicated at runtime:
+  Songkick, JamBase, TicketWeb, Eventbrite, Dice, StubHub
+  (link-only), and venue calendars, with Vivid Seats resale-price
+  enrichment. Venue calendars are a curated allowlist of local rooms
+  whose public structured calendar pages Encore reads directly
+  (robots.txt respected), because door-cover and donation shows
+  often never reach the listing sites. Yucca Tap Room (Tempe) is
+  live; known rooms without a structured calendar (The Blooze Bar,
+  Time Out Lounge, Pho Cao) are tracked in the admin coverage
+  watchlist and covered by the submit-a-show path at /submit, where
+  venues and promoters send shows for human review. Submissions are
+  never auto-published and contact info is never public. A source
   that is down or slow is disclosed as degraded in the UI, never
   replaced with fake data.
 - **Filters, all optional:** date (tonight, weekend, or Pick dates
