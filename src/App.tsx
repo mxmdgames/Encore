@@ -19,6 +19,7 @@ Heart,
 Home,
 Library,
 ListMusic,
+Mail,
 MapPin,
 Navigation,
 Pause,
@@ -103,9 +104,8 @@ import {
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 import {
-  markPromptShown,
+  hasAnySignup,
   peekPrompt,
-  promptKey,
   recordSignup,
 } from "./encore-updates.js";
 import {
@@ -958,15 +958,23 @@ export function App() {
     );
   }, [playerNote]);
   const [toast, setToast] = useState<string | null>(null);
-  // Email-updates prompt: only ever set right after a heart, gated
-  // by encore-updates (once/session, not again for an artist/venue
-  // already signed up here) and only when the server store is live.
+  // Email-updates prompt (2026-12-21): EVERY heart press opens it
+  // unless already subscribed to that artist/venue on this device
+  // (encore-updates gate). No session/dismissal suppression, no
+  // waiting on a status check — it opens synchronously in the tap.
+  // The obvious "Get email alerts" buttons open it generically
+  // (editable artist/venue) so signup never requires a heart.
   const [updatesPrompt, setUpdatesPrompt] = useState<{
     artist: string;
     venue: string | null;
     city: string;
     state: string | null;
+    generic?: boolean;
+    saved?: boolean;
   } | null>(null);
+  const [updatesArtist, setUpdatesArtist] = useState("");
+  const [updatesVenue, setUpdatesVenue] = useState("");
+  const [emailAlertsOn, setEmailAlertsOn] = useState(() => hasAnySignup());
   const [updatesScope, setUpdatesScope] = useState<"artist" | "venue" | "both">("both");
   const [updatesEmail, setUpdatesEmail] = useState("");
   const [updatesBusy, setUpdatesBusy] = useState(false);
@@ -1170,49 +1178,66 @@ export function App() {
     () => createSavedMatcher(savedEvents),
     [savedEvents],
   );
+  const openEmailSignup = (prefill?: {
+    artist?: string;
+    venue?: string | null;
+    city?: string;
+    state?: string | null;
+    generic?: boolean;
+    saved?: boolean;
+  }) => {
+    setToast(null);
+    setUpdatesScope(prefill?.venue ? "both" : "artist");
+    setUpdatesError(null);
+    setUpdatesArtist(prefill?.artist ?? "");
+    setUpdatesVenue(prefill?.venue ?? "");
+    setUpdatesPrompt({
+      artist: prefill?.artist ?? "",
+      venue: prefill?.venue ?? null,
+      city: prefill?.city || place.city,
+      state: prefill?.state ?? place.state,
+      generic: prefill?.generic,
+      saved: prefill?.saved,
+    });
+    // Refresh sending status in the background for honest copy;
+    // it never gates whether the prompt opens.
+    fetch("/api/saved?updates=status")
+      .then((r) => r.json())
+      .then((d) => {
+        updatesConfiguredRef.current = Boolean(d?.configured);
+        updatesSendingRef.current = Boolean(d?.sendingConfigured);
+      })
+      .catch(() => { /* copy stays generic; submit still tries */ });
+  };
   const toggleSaved = {
     mutate: (event: ConcertEvent) => {
-      const result = toggleSavedLocal({ event }); countEvent(result.saved ? "saves" : "unsaves");
-      setSavedEvents(listSavedLocal().events as ConcertEvent[]);
-      setSavedQuarantined(savedStatus().quarantined);
+      let result: ReturnType<typeof toggleSavedLocal> | null = null;
+      try {
+        result = toggleSavedLocal({ event });
+        try { countEvent(result.saved ? "saves" : "unsaves"); } catch { /* meter only */ }
+        setSavedEvents(listSavedLocal().events as ConcertEvent[]);
+        setSavedQuarantined(savedStatus().quarantined);
+      } catch {
+        // A storage hiccup must never eat the heart press: the
+        // signup prompt below still opens.
+        result = null;
+      }
       const promptVenue =
         event.venue && !isPlaceholderVenue(event.venue)
           ? event.venue.trim()
           : null;
-      if (result.saved && peekPrompt(promptKey(event.artist, promptVenue))) {
-        // Check the store is live before ever showing the prompt;
-        // unconfigured -> stay silent (feature not provisioned yet).
-        // The once-per-session slot is consumed only when the
-        // prompt actually shows, so a failed status check (or an
-        // unconfigured store) never eats the user's one chance.
-        const show = () => {
-          markPromptShown();
-          setUpdatesScope("both");
-          setUpdatesError(null);
-          setUpdatesPrompt({
-            artist: event.artist,
-            venue: promptVenue,
-            city: event.city?.trim() || place.city,
-            state: event.state?.trim() || place.state,
-          });
-        };
-        if (updatesConfiguredRef.current === true) show();
-        else if (updatesConfiguredRef.current === null) {
-          fetch("/api/saved?updates=status")
-            .then((r) => r.json())
-            .then((d) => {
-              updatesConfiguredRef.current = Boolean(d?.configured);
-              updatesSendingRef.current = Boolean(d?.sendingConfigured);
-              if (updatesConfiguredRef.current) show();
-            })
-            .catch(() => {
-              // Stay unknown so the next heart retries instead of
-              // caching a transient failure as "never prompt".
-              updatesConfiguredRef.current = null;
-            });
-        }
+      // Every heart press prompts — save, unsave, or refused —
+      // unless already subscribed to this artist or venue.
+      if (peekPrompt(event.artist, promptVenue)) {
+        openEmailSignup({
+          artist: event.artist,
+          venue: promptVenue,
+          city: event.city?.trim() || place.city,
+          state: event.state?.trim() || place.state,
+          saved: result?.saved,
+        });
       }
-      if (result.refused) {
+      if (result?.refused) {
         announce(
           typeof result.refused === "string" && result.full
             ? result.refused
@@ -2971,6 +2996,13 @@ export function App() {
           >
             <Home size={24} /> Home
           </button>
+          <button
+            type="button"
+            onClick={() => openEmailSignup({ generic: true })}
+            className="mt-1 flex min-h-11 w-full items-center gap-4 rounded-md bg-[#1db954] px-2 py-2 text-left font-bold text-black transition hover:bg-[#1ed760]"
+          >
+            <Mail size={24} /> {emailAlertsOn ? "Email alerts on" : "Get email alerts"}
+          </button>
         </nav>
         <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212] px-3 py-4">
           <button
@@ -3056,6 +3088,38 @@ export function App() {
           ) : view === "saved" ? (
             <section className="px-4 py-6 sm:px-6">
               <h1 className="text-3xl font-extrabold tracking-tight">Saved Shows</h1>
+              <button
+                type="button"
+                onClick={() =>
+                  openEmailSignup(
+                    savedEvents[0]
+                      ? {
+                          artist: savedEvents[0].artist,
+                          venue:
+                            savedEvents[0].venue && !isPlaceholderVenue(savedEvents[0].venue)
+                              ? savedEvents[0].venue.trim()
+                              : null,
+                          city: savedEvents[0].city?.trim() || place.city,
+                          state: savedEvents[0].state?.trim() || place.state,
+                        }
+                      : { generic: true },
+                  )
+                }
+                className="mt-3 flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+                  <Mail size={20} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-extrabold">Get email alerts</span>
+                  <span className="block text-sm text-[#b3b3b3]">
+                    Heart a show and we will ask, or sign up here for any artist or venue.
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
+                  Sign up
+                </span>
+              </button>
               {savedEvents.length > 0 && (
                 <p className="mt-1 text-sm text-[#b3b3b3]">
                   {providerCopy(providersSeen).savedHeader}
@@ -3124,9 +3188,17 @@ export function App() {
                 </div>
                 <button
                   type="button"
+                  onClick={() => openEmailSignup({ generic: true })}
+                  aria-label="Get email alerts for artists and venues"
+                  className="ml-auto flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#1db954] px-3 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760]"
+                >
+                  <Mail size={16} /> Email alerts
+                </button>
+                <button
+                  type="button"
                   onClick={() => setLocationOpen(true)}
                   aria-label={`Location: ${place.label}. Change city`}
-                  className="ml-auto flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-[#1f1f1f] px-3 py-2 text-sm font-bold"
+                  className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-[#1f1f1f] px-3 py-2 text-sm font-bold"
                 >
                   <MapPin size={15} className="shrink-0 text-[#1db954]" />
                   <span className="truncate">{place.label}</span>
@@ -3140,6 +3212,24 @@ export function App() {
               <p className="mt-0.5 hidden text-sm text-[#e5e5e5] sm:block">
                 {providerCopy(providersSeen).homeHero}
               </p>
+              <button
+                type="button"
+                onClick={() => openEmailSignup({ generic: true })}
+                className="mt-3 flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+                  <Mail size={20} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-extrabold">Never miss a show</span>
+                  <span className="block text-sm text-[#b3b3b3]">
+                    Get email alerts when your artists or venues announce near {place.city}.
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
+                  {emailAlertsOn ? "Add more" : "Sign up"}
+                </span>
+              </button>
 
 
               {/* P0-4: ONE chip rail. Every date/price option lives here
@@ -3358,7 +3448,7 @@ export function App() {
                                 onClick={() => toggleSaved.mutate(t.event!)}
                                 aria-label={isSavedEvent(t.event) ? `Unsave ${t.artist} show` : `Save ${t.artist} show`}
                                 aria-pressed={isSavedEvent(t.event)}
-                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
+                                className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
                               >
                                 <Heart
                                   size={18}
@@ -4145,7 +4235,7 @@ export function App() {
                                     <span className="block truncate text-sm text-[#b3b3b3]">{fmtTime(e.time)?`${fmtTime(e.time)} · `:""}{venueLabel(e)}{e.city?` · ${e.city}`:""}{e.price?` · ${e.priceFrom?"from ":""}${fmtPrice(e.price)}`:""}</span>
                                     <span className="block text-xs text-[#1db954]">Tap show to hear the lineup</span>
                                   </button>
-                                  <button type="button" onClick={()=>toggleSaved.mutate(e)} aria-label={isSavedEvent(e)?`Unsave ${e.artist}`:`Save ${e.artist}`} className="flex h-11 w-11 shrink-0 items-center justify-center text-[#b3b3b3]"><Heart size={19} fill={isSavedEvent(e)?"#1db954":"none"} className={isSavedEvent(e)?"text-[#1db954]":""}/></button>
+                                  <button type="button" onClick={()=>toggleSaved.mutate(e)} aria-label={isSavedEvent(e)?`Unsave ${e.artist}`:`Save ${e.artist}`} className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[#b3b3b3]"><Heart size={19} fill={isSavedEvent(e)?"#1db954":"none"} className={isSavedEvent(e)?"text-[#1db954]":""}/></button>
                                 </li>
                               ))}
                             </ul>)}
@@ -4167,7 +4257,7 @@ export function App() {
                                     <span className="block truncate text-sm text-[#b3b3b3]">{fmtTime(e.time)?`${fmtTime(e.time)} · `:""}{venueLabel(e)}{e.city?` · ${e.city}`:""}{e.price?` · ${e.priceFrom?"from ":""}${fmtPrice(e.price)}`:""}</span>
                                     <span className="block text-xs text-[#1db954]">Tap show to hear the lineup</span>
                                   </button>
-                                  <button type="button" onClick={()=>toggleSaved.mutate(e)} aria-label={isSavedEvent(e)?`Unsave ${e.artist}`:`Save ${e.artist}`} className="flex h-11 w-11 shrink-0 items-center justify-center text-[#b3b3b3]"><Heart size={19} fill={isSavedEvent(e)?"#1db954":"none"} className={isSavedEvent(e)?"text-[#1db954]":""}/></button>
+                                  <button type="button" onClick={()=>toggleSaved.mutate(e)} aria-label={isSavedEvent(e)?`Unsave ${e.artist}`:`Save ${e.artist}`} className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[#b3b3b3]"><Heart size={19} fill={isSavedEvent(e)?"#1db954":"none"} className={isSavedEvent(e)?"text-[#1db954]":""}/></button>
                                 </li>
                               ))}
                             </ul>
@@ -4351,42 +4441,46 @@ export function App() {
       />
       {updatesPrompt && (
         <div
-          role="complementary"
-          aria-label="Email updates"
+          role="dialog"
+          aria-label="Email alerts signup"
           style={{
             bottom: dockOpen
-              ? "calc(var(--encore-stack-h) + var(--encore-dock-h) + 24px)"
+              ? "calc(var(--encore-stack-h) + var(--encore-dock-h) + 12px)"
               : "calc(var(--encore-stack-h) + 12px)",
           }}
-          className="fixed right-2 z-[60] max-h-[calc(100dvh-var(--encore-stack-h)-24px)] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-xl bg-[#282828] px-4 py-3 text-sm shadow-2xl ring-1 ring-white/15 md:right-4"
+          className="fixed right-2 left-2 z-[80] mx-auto max-h-[calc(100dvh-var(--encore-stack-h)-24px)] w-[min(26rem,calc(100vw-1rem))] overflow-y-auto rounded-2xl bg-[#282828] px-4 py-4 text-sm shadow-2xl ring-2 ring-[#1db954] md:right-4 md:left-auto md:mx-0"
         >
           <div className="flex items-start gap-2">
-            <p className="min-w-0 flex-1 font-medium">
-              Want updates on {updatesPrompt.artist}
-              {updatesPrompt.venue ? ` / ${updatesPrompt.venue}` : ""}?
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+              <Mail size={20} />
+            </span>
+            <p className="min-w-0 flex-1 text-base font-extrabold">
+              {updatesPrompt.generic
+                ? "Get email alerts"
+                : updatesPrompt.saved
+                  ? `Saved! Get email alerts for ${updatesPrompt.artist}${updatesPrompt.venue ? ` / ${updatesPrompt.venue}` : ""}?`
+                  : `Get email alerts for ${updatesPrompt.artist}${updatesPrompt.venue ? ` / ${updatesPrompt.venue}` : ""}?`}
             </p>
             <button
               type="button"
               aria-label="No thanks"
               onClick={() => setUpdatesPrompt(null)}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] hover:text-white"
+              className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[#b3b3b3] hover:text-white"
             >
-              <X size={16} />
+              <X size={18} />
             </button>
           </div>
-          <p className="mt-0.5 text-xs text-[#b3b3b3]">
-            {updatesSendingRef.current
-              ? "We'll email you to confirm, then when "
-              : "Email sending isn't live yet — sign up now and we'll email you to confirm once it is, then when "}
-            {updatesScope === "venue" && updatesPrompt.venue
-              ? `${updatesPrompt.venue} announces a show`
-              : `${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
-            . Only {updatesPrompt.artist}
-            {updatesPrompt.venue ? `/${updatesPrompt.venue}` : ""} updates.
-            No spam, unsubscribe anytime.
+          <p className="mt-1 text-sm text-[#b3b3b3]">
+            We will email you to confirm, then only when{" "}
+            {updatesPrompt.generic
+              ? "they announce near " + updatesPrompt.city
+              : updatesScope === "venue" && updatesPrompt.venue
+                ? `${updatesPrompt.venue} announces a show`
+                : `${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
+            . No spam, unsubscribe anytime.
           </p>
-          {updatesPrompt.venue && (
-            <div className="mt-2 flex gap-1.5" role="group" aria-label="Updates for">
+          {!updatesPrompt.generic && updatesPrompt.venue && (
+            <div className="mt-3 flex gap-1.5" role="group" aria-label="Updates for">
               {(
                 [
                   ["artist", updatesPrompt.artist],
@@ -4399,7 +4493,7 @@ export function App() {
                   type="button"
                   aria-pressed={updatesScope === scope}
                   onClick={() => setUpdatesScope(scope)}
-                  className={`max-w-[9rem] truncate rounded-full px-3 py-1 text-xs font-bold transition ${
+                  className={`min-h-11 max-w-[9rem] truncate rounded-full px-3 py-2 text-sm font-bold transition ${
                     updatesScope === scope
                       ? "bg-white text-black"
                       : "bg-white/10 text-white hover:bg-white/20"
@@ -4411,10 +4505,25 @@ export function App() {
             </div>
           )}
           <form
-            className="mt-2.5 flex gap-2"
+            className="mt-3 flex flex-col gap-2"
             onSubmit={async (e) => {
               e.preventDefault();
               if (updatesBusy) return;
+              const artist = (updatesPrompt.generic ? updatesArtist : updatesPrompt.artist).trim();
+              const venue = (updatesPrompt.generic ? updatesVenue : updatesPrompt.venue ?? "").trim() || null;
+              if (!artist && !venue) {
+                setUpdatesError("Type an artist or a venue first.");
+                return;
+              }
+              const scope = updatesPrompt.generic
+                ? artist && venue
+                  ? "both"
+                  : venue
+                    ? "venue"
+                    : "artist"
+                : venue
+                  ? updatesScope
+                  : "artist";
               setUpdatesBusy(true);
               setUpdatesError(null);
               try {
@@ -4423,20 +4532,19 @@ export function App() {
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
                     email: updatesEmail,
-                    scope: updatesPrompt.venue ? updatesScope : "artist",
-                    artist: updatesPrompt.artist,
-                    venue: updatesPrompt.venue,
+                    scope,
+                    artist: artist || null,
+                    venue,
                     city: updatesPrompt.city,
                     state: updatesPrompt.state,
                   }),
                 });
                 if (!res.ok) throw new Error(String(res.status));
-                recordSignup(promptKey(updatesPrompt.artist, updatesPrompt.venue));
+                recordSignup(artist, venue, scope);
+                setEmailAlertsOn(true);
                 setUpdatesPrompt(null);
                 setToast(
-                  updatesSendingRef.current
-                    ? `Almost there — check your email to confirm updates for ${updatesPrompt.artist} near ${updatesPrompt.city}.`
-                    : `Saved — email sending isn't live yet, so no email for now. We'll ask you to confirm by email once it is.`,
+                  `Almost there — check your email to confirm alerts for ${artist || venue} near ${updatesPrompt.city}.`,
                 );
               } catch {
                 setUpdatesError("That didn't save — check the email and try again.");
@@ -4445,6 +4553,28 @@ export function App() {
               }
             }}
           >
+            {updatesPrompt.generic && (
+              <>
+                <input
+                  type="text"
+                  autoComplete="off"
+                  placeholder="Artist name (optional if venue below)"
+                  aria-label="Artist for email alerts"
+                  value={updatesArtist}
+                  onChange={(e) => setUpdatesArtist(e.target.value)}
+                  className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
+                />
+                <input
+                  type="text"
+                  autoComplete="off"
+                  placeholder="Venue name (optional if artist above)"
+                  aria-label="Venue for email alerts"
+                  value={updatesVenue}
+                  onChange={(e) => setUpdatesVenue(e.target.value)}
+                  className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
+                />
+              </>
+            )}
             <input
               type="email"
               required
@@ -4454,25 +4584,25 @@ export function App() {
               aria-label="Email for updates"
               value={updatesEmail}
               onChange={(e) => setUpdatesEmail(e.target.value)}
-              className="min-w-0 flex-1 rounded-full bg-white/10 px-3.5 py-2 text-sm text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
+              className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
             />
             <button
               type="submit"
               disabled={updatesBusy}
-              className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+              className="min-h-11 w-full rounded-full bg-[#1db954] px-4 py-2.5 text-base font-extrabold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
             >
-              {updatesBusy ? "…" : "Notify me"}
+              {updatesBusy ? "Signing up…" : "Sign me up"}
             </button>
           </form>
           {updatesError && (
-            <p className="mt-1.5 text-xs text-[#f15e6c]" aria-live="polite">
+            <p className="mt-1.5 text-sm text-[#f15e6c]" aria-live="polite">
               {updatesError}
             </p>
           )}
           <button
             type="button"
             onClick={() => setUpdatesPrompt(null)}
-            className="mt-1.5 text-xs font-medium text-[#b3b3b3] hover:text-white"
+            className="mt-1 min-h-11 px-2 text-sm font-medium text-[#b3b3b3] hover:text-white"
           >
             No thanks
           </button>
@@ -4635,7 +4765,7 @@ export function App() {
                 onClick={() => toggleSaved.mutate(nowPlaying.event)}
                 aria-label={isSavedEvent(nowPlaying.event) ? "Unsave this show" : "Save this show"}
                 aria-pressed={isSavedEvent(nowPlaying.event)}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
+                className="flex h-11 w-11 shrink-0 touch-manipulation items-center justify-center rounded-full text-[#b3b3b3] transition hover:text-white"
               >
                 <Heart
                   size={19}
@@ -5064,7 +5194,7 @@ function EventCard({
           onClick={onToggleSaved}
           aria-label={saved ? `Remove ${event.artist} from Saved Shows` : `Save ${event.artist} to Saved Shows`}
           aria-pressed={saved}
-          className="absolute top-2 right-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 backdrop-blur transition hover:scale-105"
+          className="absolute top-1 right-1 z-10 flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-black/60 backdrop-blur transition hover:scale-105"
         >
           <Heart
             size={18}
@@ -5747,7 +5877,7 @@ function EventDetail({
             type="button"
             onClick={onToggleSaved}
             aria-pressed={saved}
-            className="flex shrink-0 items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-black/80"
+            className="flex min-h-11 shrink-0 touch-manipulation items-center gap-2 rounded-full bg-black/60 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-black/80"
           >
             <Heart
               size={18}

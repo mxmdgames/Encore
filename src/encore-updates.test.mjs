@@ -1,6 +1,6 @@
-// Prompt gate: only after a heart (caller), once per session,
-// never again for an artist/venue already signed up on this
-// device. Dismissal ends it for the session only.
+// Prompt gate (2026-12-21): EVERY heart press prompts unless
+// already subscribed to that artist or venue. No session gate,
+// no dismissal cooldown.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -10,26 +10,41 @@ import {
   shouldPrompt,
 } from "./encore-updates.js";
 
-const fresh = { signedUpKeys: [] };
+const fresh = { signedUpKeys: [], signedUpArtists: [], signedUpVenues: [] };
 
-test("shouldPrompt: fresh user, then session gate closes", () => {
-  const key = promptKey("Tyla", "Marquee Theatre");
-  assert.equal(shouldPrompt({ state: fresh, sessionShown: false, key }), true);
-  assert.equal(shouldPrompt({ state: fresh, sessionShown: true, key }), false);
+test("shouldPrompt: fresh user always prompts, repeatedly", () => {
+  for (let i = 0; i < 5; i++)
+    assert.equal(
+      shouldPrompt({ state: fresh, artist: "Tyla", venue: "Marquee Theatre" }),
+      true,
+    );
 });
 
-test("shouldPrompt: no repeat for signed-up artist/venue, others still prompt", () => {
-  const key = promptKey("Tyla", "Marquee Theatre");
-  const state = { signedUpKeys: [key] };
-  assert.equal(shouldPrompt({ state, sessionShown: false, key }), false);
-  assert.equal(
-    shouldPrompt({ state, sessionShown: false, key: promptKey("Björk", "Marquee Theatre") }),
-    true,
-  );
-  assert.equal(
-    shouldPrompt({ state, sessionShown: false, key: promptKey("Tyla", "Crescent Ballroom") }),
-    true,
-  );
+test("subscribed artist suppresses at any venue; other artists prompt", () => {
+  const state = { ...fresh, signedUpArtists: ["tyla"] };
+  assert.equal(shouldPrompt({ state, artist: "Tyla", venue: "Marquee Theatre" }), false);
+  assert.equal(shouldPrompt({ state, artist: "Tyla", venue: "Crescent Ballroom" }), false);
+  assert.equal(shouldPrompt({ state, artist: "Björk", venue: "Marquee Theatre" }), true);
+});
+
+test("subscribed venue suppresses any artist; other venues prompt", () => {
+  const state = { ...fresh, signedUpVenues: ["marquee theatre"] };
+  assert.equal(shouldPrompt({ state, artist: "Tyla", venue: "Marquee Theatre" }), false);
+  assert.equal(shouldPrompt({ state, artist: "Björk", venue: "Marquee Theatre" }), false);
+  assert.equal(shouldPrompt({ state, artist: "Tyla", venue: "Crescent Ballroom" }), true);
+});
+
+test("legacy exact-pair signup counts as artist + venue subscribed", () => {
+  const storage = {
+    getItem: (k) =>
+      k === UPDATES_PROMPT_KEY
+        ? JSON.stringify({ signedUpKeys: [promptKey("Tyla", "Marquee Theatre")] })
+        : null,
+  };
+  const state = readPromptState(storage);
+  assert.equal(shouldPrompt({ state, artist: "Tyla", venue: "Elsewhere" }), false);
+  assert.equal(shouldPrompt({ state, artist: "Björk", venue: "Marquee Theatre" }), false);
+  assert.equal(shouldPrompt({ state, artist: "Björk", venue: "Elsewhere" }), true);
 });
 
 test("promptKey normalizes case, accents, punctuation", () => {
@@ -55,6 +70,6 @@ test("readPromptState tolerates junk storage", () => {
     readPromptState({
       getItem: () => JSON.stringify({ signedUpKeys: ["a|b", 42, null] }),
     }),
-    { signedUpKeys: ["a|b"] },
+    { signedUpKeys: ["a|b"], signedUpArtists: ["a"], signedUpVenues: ["b"] },
   );
 });

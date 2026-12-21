@@ -1,52 +1,75 @@
-// Heart-triggered email-updates prompt state (client).
+// Email-updates signup prompt state (client).
 //
-// The prompt may appear ONLY right after a heart/save, at most
-// once per session, and not again for an artist/venue the user
-// already signed up for on this device. Dismissing it only ends
-// it for the session: hearting a show in a later session is a
-// fresh signal of interest, so the prompt may return then.
-// (The old gate also suppressed for 30 days after any dismissal
-// and forever after any signup, which read as "heart does
-// nothing" — especially for signups made while email delivery
-// was broken and never confirmed. Hence the v2 key: pre-fix
-// signedUp/dismissedAt state no longer suppresses the prompt.)
+// Kim's rule (2026-12-21): EVERY heart press prompts for email
+// signup unless the user is already subscribed to that artist or
+// venue on this device. No once-per-session gate, no dismissal
+// cooldown, no save-only gate — dismissing the prompt means the
+// next heart press asks again. The only suppression is an actual
+// signup: subscribing to an artist suppresses prompts for that
+// artist at any venue, subscribing to a venue suppresses prompts
+// for that venue with any artist, and "both" suppresses either.
 // State lives in localStorage; the email itself is never stored
 // client-side beyond the submit.
 
 export const UPDATES_PROMPT_KEY = "encore:updates-prompt-v2";
 
-let shownThisSession = false;
+const norm = (s) =>
+  String(s ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 
-/** Stable per-artist/venue key for "already signed up" checks. */
+/** Stable per-artist/venue key (legacy exact-pair records). */
 export function promptKey(artist, venue) {
-  const norm = (s) =>
-    String(s ?? "")
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim();
   return `${norm(artist)}|${norm(venue)}`;
 }
+
+const stringList = (v) =>
+  Array.isArray(v) ? v.filter((k) => typeof k === "string" && k) : [];
 
 export function readPromptState(storage) {
   try {
     const raw = storage?.getItem(UPDATES_PROMPT_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
+    const signedUpKeys = stringList(parsed?.signedUpKeys);
+    const signedUpArtists = new Set(stringList(parsed?.signedUpArtists));
+    const signedUpVenues = new Set(stringList(parsed?.signedUpVenues));
+    // Legacy exact-pair signups (pre scope-aware records) count as
+    // subscribed to both that artist and that venue.
+    for (const key of signedUpKeys) {
+      const [artist, venue] = key.split("|");
+      if (artist) signedUpArtists.add(artist);
+      if (venue) signedUpVenues.add(venue);
+    }
     return {
-      signedUpKeys: Array.isArray(parsed?.signedUpKeys)
-        ? parsed.signedUpKeys.filter((k) => typeof k === "string")
-        : [],
+      signedUpKeys,
+      signedUpArtists: [...signedUpArtists],
+      signedUpVenues: [...signedUpVenues],
     };
   } catch {
-    return { signedUpKeys: [] };
+    return { signedUpKeys: [], signedUpArtists: [], signedUpVenues: [] };
   }
 }
 
-/** Pure gate: may the prompt show after this heart? */
-export function shouldPrompt({ state, sessionShown, key }) {
-  if (sessionShown) return false;
-  if (key && state.signedUpKeys.includes(key)) return false;
+/**
+ * Pure gate: may the prompt show for this artist/venue?
+ * True unless already subscribed to the artist OR the venue.
+ * Session/dismissal state never suppresses.
+ */
+export function shouldPrompt({ state, artist, venue, key }) {
+  const a = norm(artist);
+  const v = norm(venue);
+  if (a && (state.signedUpArtists ?? []).includes(a)) return false;
+  if (v && (state.signedUpVenues ?? []).includes(v)) return false;
+  if (key && (state.signedUpKeys ?? []).includes(key)) return false;
+  // Legacy callers passing only a key: parse it back apart.
+  if (!a && !v && key) {
+    const [ka, kv] = key.split("|");
+    if (ka && (state.signedUpArtists ?? []).includes(ka)) return false;
+    if (kv && (state.signedUpVenues ?? []).includes(kv)) return false;
+  }
   return true;
 }
 
@@ -58,30 +81,34 @@ function browserStorage() {
   }
 }
 
-/**
- * May the prompt show for this artist/venue right now?
- * Does NOT consume the once-per-session slot — call
- * markPromptShown() only when the prompt actually renders, so a
- * failed/unconfigured status check never eats the one chance.
- */
-export function peekPrompt(key) {
+/** May the prompt show for this artist/venue right now? */
+export function peekPrompt(artist, venue) {
   const state = readPromptState(browserStorage());
-  return shouldPrompt({ state, sessionShown: shownThisSession, key });
+  return shouldPrompt({ state, artist, venue, key: promptKey(artist, venue) });
 }
 
-/** Consume the once-per-session slot; call when prompt renders. */
-export function markPromptShown() {
-  shownThisSession = true;
+/** Any signup recorded on this device? (button copy only) */
+export function hasAnySignup() {
+  const state = readPromptState(browserStorage());
+  return state.signedUpArtists.length > 0 || state.signedUpVenues.length > 0;
 }
 
-export function recordSignup(key) {
-  if (!key) return;
+/**
+ * Record a completed signup so future heart presses for that
+ * artist/venue stop prompting. scope: "artist" | "venue" | "both".
+ */
+export function recordSignup(artist, venue, scope = "both") {
   try {
     const storage = browserStorage();
     const state = readPromptState(storage);
-    if (!state.signedUpKeys.includes(key)) {
-      state.signedUpKeys.push(key);
-      storage?.setItem(UPDATES_PROMPT_KEY, JSON.stringify(state));
-    }
+    const a = norm(artist);
+    const v = norm(venue);
+    if (a && scope !== "venue" && !state.signedUpArtists.includes(a))
+      state.signedUpArtists.push(a);
+    if (v && scope !== "artist" && !state.signedUpVenues.includes(v))
+      state.signedUpVenues.push(v);
+    const key = promptKey(artist, venue);
+    if (!state.signedUpKeys.includes(key)) state.signedUpKeys.push(key);
+    storage?.setItem(UPDATES_PROMPT_KEY, JSON.stringify(state));
   } catch { /* ignore */ }
 }

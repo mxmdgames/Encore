@@ -1,6 +1,8 @@
 export const UPDATES_PROMPT_KEY: string;
 export interface UpdatesPromptState {
   signedUpKeys: string[];
+  signedUpArtists: string[];
+  signedUpVenues: string[];
 }
 export function promptKey(
   artist: string | null | undefined,
@@ -11,9 +13,17 @@ export function readPromptState(
 ): UpdatesPromptState;
 export function shouldPrompt(args: {
   state: UpdatesPromptState;
-  sessionShown: boolean;
+  artist?: string | null;
+  venue?: string | null;
   key?: string;
 }): boolean;
-export function peekPrompt(key?: string): boolean;
-export function markPromptShown(): void;
-export function recordSignup(key?: string): void;
+export function peekPrompt(
+  artist?: string | null,
+  venue?: string | null,
+): boolean;
+export function hasAnySignup(): boolean;
+export function recordSignup(
+  artist?: string | null,
+  venue?: string | null,
+  scope?: "artist" | "venue" | "both",
+): void;
