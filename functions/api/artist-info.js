@@ -8,6 +8,7 @@ import {
 } from "../../lib/city-cache.js";
 import {
   cachedResolution, resolutionKeyText,
+  IDENTITY_POSITIVE_TTL_SEC, IDENTITY_NEGATIVE_TTL_SEC,
 } from "../../lib/resolution-cache.js";
 import { resolveListenMore } from "../../lib/listen-more.js";
 // iTunes metadata, exact-match only, gated by the iTunes provider flag
@@ -23,12 +24,18 @@ import { resolveListenMore } from "../../lib/listen-more.js";
 // body is additive; the shim ignores it.
 export async function onRequestGet({ request, env, now }) {
   // Listen-more direct profiles ride this function (?listen=1) — same
-  // 12-function cap. Exact/dominance iTunes -> Apple direct; Wikidata
-  // Apple-ID join -> MusicBrainz exact label -> Spotify oEmbed exact
-  // -> Spotify direct; anything uncorroborated is a search fallback
-  // (lib/listen-more.js). Always 200 with usable links; degraded
+  // 12-function cap. Exact/dominance iTunes -> Apple direct; identity
+  // chain (Wikidata Apple-ID join -> MusicBrainz, plus a
+  // MusicBrainz-direct fallback corroborated by the same Apple ID)
+  // -> Spotify oEmbed exact -> Spotify direct; anything
+  // uncorroborated is a search fallback (lib/listen-more.js,
+  // lib/artist-identity.js). Always 200 with usable links; degraded
   // (upstream failure behind a missing direct link) short-caches and
-  // is never stored in the shared resolution cache.
+  // is never stored in the shared resolution cache. Identity
+  // resolutions cache 30d positive / 7d negative in the shared
+  // store (info/sampler keep 7d/1d); the multi-leg chain, including
+  // rate-limited MusicBrainz, runs once per artist per TTL window,
+  // never per page load beyond this existing route behavior.
   if (new URL(request.url).searchParams.get("listen") === "1") {
     const { params, response } = requireParams(request, {
       artist: { max: 120 }, listen: { max: 2 },
@@ -45,7 +52,9 @@ export async function onRequestGet({ request, env, now }) {
       () => resolveListenMore(params.artist,
         { country: storefront(params.country), flags }),
       (b) => b.degraded ? null
-        : b.status === "ok" ? "positive" : "negative");
+        : b.status === "ok" ? "positive" : "negative",
+      { positiveTtlSec: IDENTITY_POSITIVE_TTL_SEC,
+        negativeTtlSec: IDENTITY_NEGATIVE_TTL_SEC });
     return json(body, {
       cache: outcomeCache({
         failed: body.degraded,
@@ -57,7 +66,7 @@ export async function onRequestGet({ request, env, now }) {
   }
   // Global artist schedule rides this function (?schedule=1) — Vercel
   // Hobby caps at 12 serverless functions and the tree is at the cap.
-  // Exact-name Songkick resolution; ambiguous/no-exact returns
+  // Exact-name Songkick+JamBase union; ambiguous returns
   // candidates, the pick re-asks with id+slug. Body status is the
   // contract (ok|empty|ambiguous|no_exact_match|down|timeout).
   if (new URL(request.url).searchParams.get("schedule") === "1") {
@@ -72,7 +81,7 @@ export async function onRequestGet({ request, env, now }) {
     // Shared cache (lib/city-cache.js): schedules change slowly;
     // same 24h TTL / fresh window / date re-filter as city pools.
     const store = cacheStore(env);
-    const schedKey = `schedule|${params.artist.trim().toLowerCase()}|${params.id ?? ""}|${params.slug ?? ""}`;
+    const schedKey = `schedule2|${params.artist.trim().toLowerCase()}|${params.id ?? ""}|${params.slug ?? ""}`;
     const nowMs = Date.now();
     if (store) {
       const hit = await readCityCache(store, schedKey, { nowMs });
@@ -91,6 +100,7 @@ export async function onRequestGet({ request, env, now }) {
     const result = await getArtistSchedule(params.artist, {
       artistId: params.id ?? null,
       artistSlug: params.slug ?? null,
+      env,
     });
     if (store)
       await writeCityCache(store, schedKey, result, {}, { nowMs });
