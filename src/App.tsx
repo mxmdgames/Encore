@@ -2996,13 +2996,6 @@ export function App() {
           >
             <Home size={24} /> Home
           </button>
-          <button
-            type="button"
-            onClick={() => openEmailSignup({ generic: true })}
-            className="mt-1 flex min-h-11 w-full items-center gap-4 rounded-md bg-[#1db954] px-2 py-2 text-left font-bold text-black transition hover:bg-[#1ed760]"
-          >
-            <Mail size={24} /> {emailAlertsOn ? "Email alerts on" : "Get email alerts"}
-          </button>
         </nav>
         <div className="flex min-h-0 flex-1 flex-col rounded-lg bg-[#121212] px-3 py-4">
           <button
@@ -3057,6 +3050,13 @@ export function App() {
             <p className="mt-1 text-xs leading-relaxed text-[#b3b3b3]">{placeNote}</p>
           </div>
         </div>
+        <button
+          type="button"
+          onClick={() => openEmailSignup({ generic: true })}
+          className="flex min-h-11 w-full items-center gap-4 rounded-lg bg-[#1db954] px-4 py-2 text-left font-bold text-black transition hover:bg-[#1ed760]"
+        >
+          <Mail size={24} /> {emailAlertsOn ? "Email alerts on" : "Get email alerts"}
+        </button>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -3088,38 +3088,6 @@ export function App() {
           ) : view === "saved" ? (
             <section className="px-4 py-6 sm:px-6">
               <h1 className="text-3xl font-extrabold tracking-tight">Saved Shows</h1>
-              <button
-                type="button"
-                onClick={() =>
-                  openEmailSignup(
-                    savedEvents[0]
-                      ? {
-                          artist: savedEvents[0].artist,
-                          venue:
-                            savedEvents[0].venue && !isPlaceholderVenue(savedEvents[0].venue)
-                              ? savedEvents[0].venue.trim()
-                              : null,
-                          city: savedEvents[0].city?.trim() || place.city,
-                          state: savedEvents[0].state?.trim() || place.state,
-                        }
-                      : { generic: true },
-                  )
-                }
-                className="mt-3 flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
-                  <Mail size={20} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-extrabold">Get email alerts</span>
-                  <span className="block text-sm text-[#b3b3b3]">
-                    Heart a show and we will ask, or sign up here for any artist or venue.
-                  </span>
-                </span>
-                <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
-                  Sign up
-                </span>
-              </button>
               {savedEvents.length > 0 && (
                 <p className="mt-1 text-sm text-[#b3b3b3]">
                   {providerCopy(providersSeen).savedHeader}
@@ -3174,6 +3142,38 @@ export function App() {
                   ))}
                 </div>
               )}
+              <button
+                type="button"
+                onClick={() =>
+                  openEmailSignup(
+                    savedEvents[0]
+                      ? {
+                          artist: savedEvents[0].artist,
+                          venue:
+                            savedEvents[0].venue && !isPlaceholderVenue(savedEvents[0].venue)
+                              ? savedEvents[0].venue.trim()
+                              : null,
+                          city: savedEvents[0].city?.trim() || place.city,
+                          state: savedEvents[0].state?.trim() || place.state,
+                        }
+                      : { generic: true },
+                  )
+                }
+                className="mt-8 flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+                  <Mail size={20} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-extrabold">Get email alerts</span>
+                  <span className="block text-sm text-[#b3b3b3]">
+                    Heart a show and we will ask, or sign up here for any artist or venue.
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
+                  Sign up
+                </span>
+              </button>
             </section>
           ) : (
             <section className="px-4 pt-2 pb-5 sm:px-6 sm:pt-5">
@@ -3188,17 +3188,9 @@ export function App() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => openEmailSignup({ generic: true })}
-                  aria-label="Get email alerts for artists and venues"
-                  className="ml-auto flex min-h-11 shrink-0 items-center gap-1.5 rounded-full bg-[#1db954] px-3 py-2 text-sm font-bold text-black transition hover:bg-[#1ed760]"
-                >
-                  <Mail size={16} /> Email alerts
-                </button>
-                <button
-                  type="button"
                   onClick={() => setLocationOpen(true)}
                   aria-label={`Location: ${place.label}. Change city`}
-                  className="flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-[#1f1f1f] px-3 py-2 text-sm font-bold"
+                  className="ml-auto flex min-h-11 min-w-0 items-center gap-1.5 rounded-full bg-[#1f1f1f] px-3 py-2 text-sm font-bold"
                 >
                   <MapPin size={15} className="shrink-0 text-[#1db954]" />
                   <span className="truncate">{place.label}</span>
@@ -3212,24 +3204,6 @@ export function App() {
               <p className="mt-0.5 hidden text-sm text-[#e5e5e5] sm:block">
                 {providerCopy(providersSeen).homeHero}
               </p>
-              <button
-                type="button"
-                onClick={() => openEmailSignup({ generic: true })}
-                className="mt-3 flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
-              >
-                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
-                  <Mail size={20} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-extrabold">Never miss a show</span>
-                  <span className="block text-sm text-[#b3b3b3]">
-                    Get email alerts when your artists or venues announce near {place.city}.
-                  </span>
-                </span>
-                <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
-                  {emailAlertsOn ? "Add more" : "Sign up"}
-                </span>
-              </button>
 
 
               {/* P0-4: ONE chip rail. Every date/price option lives here
@@ -4308,6 +4282,27 @@ export function App() {
                   </>
                 )}
               </div>
+
+              <section aria-label="Email alerts signup" className="mt-10">
+                <button
+                  type="button"
+                  onClick={() => openEmailSignup({ generic: true })}
+                  className="flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+                    <Mail size={20} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-extrabold">Never miss a show</span>
+                    <span className="block text-sm text-[#b3b3b3]">
+                      Get email alerts when your artists or venues announce near {place.city}.
+                    </span>
+                  </span>
+                  <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
+                    {emailAlertsOn ? "Add more" : "Sign up"}
+                  </span>
+                </button>
+              </section>
 
               <footer className="mt-10 border-t border-[#2a2a2a] pt-4 pb-2 text-xs leading-relaxed text-[#8a8a8a]">
                 {isMobile && !provisionalCount && events.length > 0 && (
