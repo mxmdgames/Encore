@@ -4355,7 +4355,7 @@ export function App() {
               ? "calc(var(--encore-stack-h) + var(--encore-dock-h) + 24px)"
               : "calc(var(--encore-stack-h) + 12px)",
           }}
-          className="fixed right-2 z-50 w-[min(22rem,calc(100vw-1rem))] rounded-xl bg-[#282828] px-4 py-3 text-sm shadow-2xl ring-1 ring-white/15 md:right-4"
+          className="fixed right-2 z-[60] max-h-[calc(100dvh-var(--encore-stack-h)-24px)] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto rounded-xl bg-[#282828] px-4 py-3 text-sm shadow-2xl ring-1 ring-white/15 md:right-4"
         >
           <div className="flex items-start gap-2">
             <p className="min-w-0 flex-1 font-medium">
