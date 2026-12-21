@@ -36,9 +36,15 @@ export function readPromptState(storage) {
     const signedUpKeys = stringList(parsed?.signedUpKeys);
     const signedUpArtists = new Set(stringList(parsed?.signedUpArtists));
     const signedUpVenues = new Set(stringList(parsed?.signedUpVenues));
-    // Legacy exact-pair signups (pre scope-aware records) count as
-    // subscribed to both that artist and that venue.
-    for (const key of signedUpKeys) {
+    // Legacy exact-pair signups (pre scope-aware records: keys only,
+    // no artist/venue arrays) count as subscribed to both that
+    // artist and that venue. Scope-aware records carry the arrays,
+    // so their exact-pair key must NOT expand — an artist-only
+    // signup at a venue is not a venue signup (QA 2026-12-21).
+    const scopeAware =
+      Array.isArray(parsed?.signedUpArtists) ||
+      Array.isArray(parsed?.signedUpVenues);
+    for (const key of scopeAware ? [] : signedUpKeys) {
       const [artist, venue] = key.split("|");
       if (artist) signedUpArtists.add(artist);
       if (venue) signedUpVenues.add(venue);
@@ -107,8 +113,12 @@ export function recordSignup(artist, venue, scope = "both") {
       state.signedUpArtists.push(a);
     if (v && scope !== "artist" && !state.signedUpVenues.includes(v))
       state.signedUpVenues.push(v);
-    const key = promptKey(artist, venue);
-    if (!state.signedUpKeys.includes(key)) state.signedUpKeys.push(key);
+    // Exact-pair key only for a both-scope signup; a single-scope
+    // key would read back as subscribed to the other side too.
+    if (scope === "both") {
+      const key = promptKey(artist, venue);
+      if (!state.signedUpKeys.includes(key)) state.signedUpKeys.push(key);
+    }
     storage?.setItem(UPDATES_PROMPT_KEY, JSON.stringify(state));
   } catch { /* ignore */ }
 }
