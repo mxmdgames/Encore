@@ -162,6 +162,8 @@ Rate-limit environment variables:
 | `ENCORE_API_DEGRADED` | Degraded-mode switch for API rate limiting |
 | `ENCORE_RATE_LIMIT_MODE` | Rate-limit mode selection |
 | `ENCORE_RATE_LIMIT_SECRET` | Secret used to sign rate-limit tokens |
+| `ENCORE_SC_NATIVE` / `ENCORE_BC_NATIVE` | Native-playback kill switches (`off` = embeds/previews only for that source) |
+| `VITE_ENCORE_AFF_*` / `ENCORE_AFF_*` | Affiliate tracked-link templates containing `{url}` (browser/email); unset = plain ticket links, no commission disclosure shown |
 
 ## Contact
 

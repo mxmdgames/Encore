@@ -1,6 +1,6 @@
 import { json, requireParams, apiError, outcomeCache, CACHE_POSITIVE_DAY, rateLimited } from "../../lib/http.js";
 import { getSamplerDetailed, storefront } from "../../lib/itunes.js";
-import { providerFlags, flagsFingerprint } from "../../lib/provider-flags.js";
+import { providerFlags, flagsFingerprint, nativeFlags } from "../../lib/provider-flags.js";
 import {
   soundcloudAudio, bandcampAudio, parseStreamPageUrl, resolveNativeStream,
   isStreamHostOk,
@@ -54,7 +54,7 @@ async function samplerGet({ request, env, now }) {
     const parsed = parseStreamPageUrl(raw.get("url") ?? "");
     if (!parsed) return apiError(400, "validation", "Invalid stream url");
     const flags = providerFlags(env);
-    if (!flags[parsed.provider] || apiDegraded(env))
+    if (!flags[parsed.provider] || !nativeFlags(env)[parsed.provider] || apiDegraded(env))
       return apiError(404, "not_found", "Stream unavailable");
     const gate = await chargeCaller(request, "cost", 2, env, now ?? Date.now());
     if (!gate.allowed)
@@ -119,7 +119,7 @@ async function samplerGet({ request, env, now }) {
   // genuine empty 1d; down never cached here.
   const { body, cacheState } = await cachedResolution(env,
     resolutionKeyText("sampler", params.artist,
-      { fp: flagsFingerprint(flags), extra: `${storefront(params.country)}|${limit}` }),
+      { fp: flagsFingerprint(flags), extra: `${storefront(params.country)}|${limit}|n${nativeFlags(env).soundcloud?1:0}${nativeFlags(env).bandcamp?1:0}` }),
     () => resolveSampler(params, flags, limit, env, now),
     // Breaker-open bodies are preview-first degradations: never
     // cement them in the 7-day resolution cache.
@@ -290,6 +290,10 @@ async function resolveSampler(params, flags, limit, env, now) {
         : [],
       flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => []) : [],
     ]);
+    // Native kill switch: drop native audioUrl, keep official embed.
+    const native = nativeFlags(env);
+    if (!native.soundcloud) for (const t of sc) { t.audioUrl = null; t.altAudioUrl = null; }
+    if (!native.bandcamp) for (const t of bc) { t.audioUrl = null; t.altAudioUrl = null; }
     await countUsage(store, {
       sc_resolutions: flags.soundcloud && !breaker.open ? 1 : 0,
       breaker_fallbacks: breaker.open ? 1 : 0,

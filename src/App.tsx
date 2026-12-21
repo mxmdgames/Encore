@@ -39,6 +39,7 @@ import { api, sourceDisclosureLines, type ApiResponse } from "./api";
 import { ENCORE_BUILD } from "./build-id.generated";
 import { isPlaceholderVenue, mapsLinks } from "./encore-maps";
 import { marketplaceTicketSearch } from "./encore-marketplace.js";
+import { affiliateHref, anyAffiliate, AFFILIATE_CONFIG, PAID_LINK_DISCLOSURE } from "./encore-affiliate.js";
 import { fmtAsOf } from "./encore-asof.js";
 import {
   distanceBadge, radiusClause, radiusCountLine, radiusSentence,
@@ -3384,9 +3385,9 @@ export function App() {
                             </button>
                           )}
                           <a
-                            href={e.url}
+                            href={affiliateHref(e.url, e.ticketSource ?? e.source, AFFILIATE_CONFIG).href}
                             target="_blank"
-                            rel="noopener noreferrer"
+                            rel={affiliateHref(e.url, e.ticketSource ?? e.source, AFFILIATE_CONFIG).paid ? "sponsored noopener noreferrer" : "noopener noreferrer"}
                             className="flex shrink-0 items-center gap-1 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-black transition hover:scale-[1.03]"
                           >
                             <Ticket size={13} /> Tickets
@@ -4066,13 +4067,22 @@ export function App() {
                     ? `; ${providerCopy(providersSeen).homeFooter}`
                     : ""}
                   ) and may change. Confirm date, price, and availability
-                  on the seller's site before buying. Encore is not affiliated with Spotify,
-                  artists, venues, or ticket sellers.
+                  on the seller's site before buying.
+                  {anyAffiliate(AFFILIATE_CONFIG)
+                    ? " Some ticket links are paid links — Encore may earn a commission at no extra cost to you."
+                    : " Encore is not affiliated with Spotify, artists, venues, or ticket sellers."}
                   {!loading.suppressCityClaims && eventsQuery.data?.fetchedAt
                     ? ` Listings as of ${fmtAsOf(eventsQuery.data.fetchedAt) ?? "Invalid Date"}.`
                     : ""}
                 </p>
                 <p className="mt-1">Location search © OpenStreetMap contributors.</p>
+                <p className="mt-1">
+                  <a href="/privacy" className="underline hover:text-white">Privacy</a>
+                  {" · "}
+                  <a href="/terms" className="underline hover:text-white">Terms</a>
+                  {" · "}
+                  <a href="/disclosure" className="underline hover:text-white">Affiliate disclosure</a>
+                </p>
                 <p className="mt-1">Encore · build {ENCORE_BUILD}</p>
                 {eventsQuery.data ? (
                   /^encore-\d{8}-[0-9a-f]{12}$/.test(eventsQuery.data.buildId ?? "") ? (
@@ -5685,9 +5695,9 @@ function EventDetail({
           </button>
           <div className="flex min-w-0 flex-col items-start gap-2.5">
             <a
-              href={event.url}
+              href={affiliateHref(event.url, ticketSource, AFFILIATE_CONFIG).href}
               target="_blank"
-              rel="noreferrer"
+              rel={affiliateHref(event.url, ticketSource, AFFILIATE_CONFIG).paid ? "sponsored noopener noreferrer" : "noreferrer"}
               className="flex max-w-full items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-bold whitespace-nowrap text-black transition hover:scale-[1.03]"
             >
               <Ticket size={18} className="shrink-0" />{" "}
@@ -5696,6 +5706,9 @@ function EventDetail({
                 : `Get tickets on ${ticketSource}`}{" "}
               ↗
             </a>
+            {affiliateHref(event.url, ticketSource, AFFILIATE_CONFIG).paid && (
+              <p className="max-w-md text-xs leading-relaxed text-[#b3b3b3]">{PAID_LINK_DISCLOSURE}</p>
+            )}
             {onSharePlaylist && (
               <button
                 type="button"
@@ -6093,9 +6106,9 @@ function EventDetail({
           })()}
           {event.priceUrl && event.price !== null && event.priceSource && (
             <a
-              href={event.priceUrl}
+              href={affiliateHref(event.priceUrl, event.priceSource, AFFILIATE_CONFIG).href}
               target="_blank"
-              rel="noreferrer"
+              rel={affiliateHref(event.priceUrl, event.priceSource, AFFILIATE_CONFIG).paid ? "sponsored noopener noreferrer" : "noreferrer"}
               className="flex items-center gap-2 rounded-full border border-[#727272] px-4 py-2 text-sm font-bold transition hover:border-white"
             >
               {priceLabel(event, { ignoreSoldOut: true })} <ExternalLink size={14} />
