@@ -1,6 +1,6 @@
 import { apiError, json } from "../../lib/http.js";
 import { handleAdminStats } from "../../lib/admin-stats.js";
-import { cronAuthorized, runUpdatesCheck, sendConfirmationIfDue } from "../../lib/updates-check.js";
+import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
@@ -8,7 +8,7 @@ import {
   callerWindowId, chargeWindowCounter,
 } from "../../lib/rate-limit.js";
 import {
-  confirmSubscription, sha256Hex, subscribe, unsubscribe,
+  confirmSubscription, redisCmd, sha256Hex, subscribe, unsubscribe,
   updatesStore, validateSubscribe,
 } from "../../lib/updates.js";
 
@@ -120,13 +120,36 @@ export async function onRequestGet({ request, env, fetchImpl }) {
       return apiError(502, "check_failed", "Check failed");
     }
   }
-  if (action === "status")
+  if (action === "status") {
+    // Aggregate last-attempt diagnostic (status/errorName only,
+    // no address/subject/body) so a silent send failure is
+    // visible without dashboard access. Omitted when none yet.
+    let lastEmailAttempt = null;
+    const store = updatesStore(env);
+    if (store && typeof fetchImpl === "function") {
+      try {
+        const raw = await Promise.race([
+          redisCmd(store, ["GET", "encore:updates:last-send"], fetchImpl),
+          new Promise((r) => setTimeout(() => r(null), 800)),
+        ]);
+        const d = raw ? JSON.parse(raw) : null;
+        if (d && typeof d === "object") lastEmailAttempt = {
+          at: String(d.at ?? ""), ok: Boolean(d.ok),
+          status: Number(d.status) || 0,
+          errorName: typeof d.errorName === "string" ? d.errorName : null,
+          retriedDefaultFrom: Boolean(d.retriedDefaultFrom),
+          fromCustom: Boolean(d.fromCustom),
+        };
+      } catch { /* diagnostic only; status must still answer */ }
+    }
     return json({
-      configured: Boolean(updatesStore(env)),
+      configured: Boolean(store),
       // UI copy honesty: only promise a confirmation email when
-      // sending is actually configured.
-      sendingConfigured: Boolean(env?.RESEND_API_KEY),
+      // sending is actually configured (quoted/blank key is not).
+      sendingConfigured: Boolean(cleanSecret(env?.RESEND_API_KEY)),
+      ...(lastEmailAttempt ? { lastEmailAttempt } : {}),
     });
+  }
   if (action === "unsubscribe" || action === "confirm") {
     const token = (url.searchParams.get("token") ?? "").replace(/[^a-f0-9]/gi, "");
     // Confirm page: GET never mutates (mail scanners prefetch links).
@@ -199,7 +222,7 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         `subscribe:email:${emailHash.slice(0, 32)}`,
         { limit: 5, windowSec: 3600 }, fetchImpl);
       if (!emailGate.allowed) return rateLimited(emailGate.retryAfterSec);
-      await subscribe(store, valid, fetchImpl); countStats(store,{signups_submitted:1},{fetchImpl}).catch(()=>{});
+      await subscribe(store, valid, fetchImpl); await countStats(store,{signups_submitted:1},{fetchImpl}).catch(()=>{});
       // Confirmation goes out immediately (UI says "check your
       // email"); cadence-gated inside, daily checker is the
       // retry path. Failure never changes the constant response.
@@ -208,7 +231,7 @@ export async function onRequestPost({ request, env, fetchImpl }) {
       }).catch(() => "threw");
       // Aggregate outcome counter (no address): a silent
       // not_due/failed must be visible in stats, not just ok:true.
-      countStats(store, { [`email_confirm_${confirmOutcome}`]: 1 },
+      await countStats(store, { [`email_confirm_${confirmOutcome}`]: 1 },
         { fetchImpl }).catch(() => {});
       // Constant response: created/existing/active/pending and
       // subscription count are never revealed (enumeration oracle).
