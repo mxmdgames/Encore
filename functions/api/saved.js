@@ -107,9 +107,14 @@ export async function onRequestGet({ request, env, fetchImpl }) {
       const stats = await runUpdatesCheck({ store, env });
       // Same daily run warms recently-searched cities — time-boxed
       // inside warmCityCache so total cron runtime stays sane.
-      const cache = await warmCityCache({
-        store, env, sourceImpl: getSourceEvents,
-      }).catch(() => ({ warmed: 0, failures: 1 }));
+      // Skipped when the checker spent its time budget, so the
+      // route answers inside the platform timeout instead of
+      // stacking warm-up on a long check (2026-12-21 timeout).
+      const cache = stats.timedOut
+        ? { warmed: 0, failures: 0, skipped: "checker_time_budget" }
+        : await warmCityCache({
+          store, env, sourceImpl: getSourceEvents,
+        }).catch(() => ({ warmed: 0, failures: 1 }));
       // Same daily run: aggregate usage report for yesterday
       // (SoundCloud cap/breaker/fallbacks/cache/subscribers).
       // Dry-run logs to Redis until USAGE_REPORT_TO +
