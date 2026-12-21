@@ -742,6 +742,7 @@ export function App() {
   );
   const [playIntent] = useState(() => Boolean(nightLink?.play));
   const [view, setView] = useState<"home" | "saved">("home");
+  const [browseMode, setBrowseMode] = useState<"cards"|"calendar">(()=>{try{return localStorage.getItem("encore-browse-mode")==="calendar"?"calendar":"cards"}catch{return "cards"}});
   const [openEvent, setOpenEvent] = useState<ConcertEvent | null>(null);
   useEffect(() => { countEvent("browses"); }, []);
   useEffect(() => { if (openEvent) countEvent("detail_views"); }, [openEvent?.id]);
@@ -4008,6 +4009,34 @@ export function App() {
                         {sourceStatusDetail()}
                       </div>
                     )}
+                    <div className="mt-3 flex items-center gap-2" role="group" aria-label="Browse view">
+                      <Chip active={browseMode==="cards"} onClick={()=>{setBrowseMode("cards");try{localStorage.setItem("encore-browse-mode","cards")}catch{}}}>Cards</Chip>
+                      <Chip active={browseMode==="calendar"} onClick={()=>{setBrowseMode("calendar");try{localStorage.setItem("encore-browse-mode","calendar")}catch{}}}><CalendarDays size={14} className="mr-1 inline" />Calendar list · all venues</Chip>
+                    </div>
+                    {browseMode==="calendar" ? (
+                      <div className="mt-2" aria-label="Concert calendar, all venues">
+                        {Object.entries(events.slice(0,visibleCount).reduce<Record<string,ConcertEvent[]>>((acc,e)=>{(acc[e.date]??=[]).push(e);return acc},{})).sort(([a],[b])=>a.localeCompare(b)).map(([date,dayEvents])=>(
+                          <section key={date} aria-label={fmtDate(date)}>
+                            <h3 className="sticky top-0 z-10 -mx-1 bg-[#121212]/95 px-1 py-2 text-sm font-extrabold backdrop-blur">{fmtDate(date)} <span className="font-medium text-[#b3b3b3]">· {dayEvents.length} show{dayEvents.length===1?"":"s"}</span></h3>
+                            <ul className="divide-y divide-white/10">
+                              {dayEvents.map(e=>(
+                                <li key={e.id} className="flex items-center gap-3 py-3">
+                                  <button type="button" onClick={()=>playCard(e)} onPointerDown={()=>prefetchArtistIntent(e.artist)} aria-label={`Play ${e.artist}`} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
+                                    {nowPlaying?.event.id===e.id && nowPlaying.playing ? <Pause size={18} fill="currentColor"/> : cardLoadingId===e.id ? <RefreshCw size={18} className="animate-spin"/> : <Play size={18} fill="currentColor" className="ml-0.5"/>}
+                                  </button>
+                                  <button type="button" onClick={()=>setOpenEvent(e)} className="min-w-0 flex-1 text-left">
+                                    <span className="block truncate font-bold">{e.artist}{e.isFestival?" · Festival":""}</span>
+                                    <span className="block truncate text-sm text-[#b3b3b3]">{fmtTime(e.time)?`${fmtTime(e.time)} · `:""}{venueLabel(e)}{e.city?` · ${e.city}`:""}{e.price?` · ${e.priceFrom?"from ":""}${fmtPrice(e.price)}`:""}</span>
+                                    <span className="block text-xs text-[#1db954]">Tap show to hear the lineup</span>
+                                  </button>
+                                  <button type="button" onClick={()=>toggleSaved.mutate(e)} aria-label={isSavedEvent(e)?`Unsave ${e.artist}`:`Save ${e.artist}`} className="flex h-11 w-11 shrink-0 items-center justify-center text-[#b3b3b3]"><Heart size={19} fill={isSavedEvent(e)?"#1db954":"none"} className={isSavedEvent(e)?"text-[#1db954]":""}/></button>
+                                </li>
+                              ))}
+                            </ul>
+                          </section>
+                        ))}
+                      </div>
+                    ) : (
                     <div
                       className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${loading.dimGrid ? "opacity-60" : ""}`}
                     >
@@ -4036,6 +4065,7 @@ export function App() {
                         />
                       ))}
                     </div>
+                    )}
                     {events.length > visibleCount && (
                       <div className="mt-6 text-center">
                         <button
