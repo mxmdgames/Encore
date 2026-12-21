@@ -85,14 +85,14 @@ async function samplerGet({ request, env, now }) {
     // cross-origin (Origin != this origin) or asks proxy=1, we
     // fetch the CDN file server-side and stream it back with
     // CORS. Encore's own <audio> plays send no Origin and keep
-    // the cheap 302. Progressive files only in proxy mode (an
-    // HLS playlist alone cannot decode; see lib/embeds.js).
+    // the cheap 302. SoundCloud is HLS-only for many tracks now:
+    // proxy mode assembles plain (unencrypted) HLS fMP4 segments
+    // into one decodable MP4 — see assembleHls below.
     const origin = request.headers.get("origin");
     const wantProxy =
       raw.get("proxy") === "1" ||
       (origin !== null && origin !== new URL(request.url).origin);
     const stream = await resolveNativeStream(parsed.pageUrl, {
-      progressiveOnly: wantProxy,
       onUpstreamError: parsed.provider === "soundcloud"
         ? () => { recordScError(store, { nowMs: now ?? Date.now() }); }
         : undefined,
@@ -143,6 +143,8 @@ async function samplerGet({ request, env, now }) {
 // SoundCloud circuit breaker in samplerGet.
 const MAX_PROXY_BYTES = 80 * 1024 * 1024;
 async function proxyStreamBytes(stream, request, parsed, store, now) {
+  if (stream.streamType === "hls")
+    return assembleHls(stream, parsed, store, now);
   const range = request.headers.get("range");
   const upstream = await fetch(stream.url, {
     headers: {
@@ -184,6 +186,85 @@ async function proxyStreamBytes(stream, request, parsed, store, now) {
     if (v) headers[h] = v;
   }
   return new Response(upstream.body, { status: upstream.status, headers });
+}
+
+// Plain-HLS assembly for the DJ byte proxy: SoundCloud serves
+// many tracks only as unencrypted fMP4 HLS (init segment + .m4s
+// media segments). Concatenated in playlist order they form one
+// valid MP4 that decodeAudioData reads directly. Encrypted
+// playlists (#EXT-X-KEY — DRM) are refused outright, every
+// segment host must pass the stream allowlist, and segment count
+// / total bytes are capped. This is the same plain stream the
+// redirect mode already hands to <audio> on iOS, just assembled
+// server-side because a playlist alone cannot decode cross-origin.
+async function assembleHls(stream, parsed, store, now) {
+  const fail = () => apiError(502, "upstream", "Stream unavailable");
+  const playlistRes = await fetch(stream.url, {
+    headers: { "user-agent": "Mozilla/5.0 (compatible; EncoreSampler/1.0)" },
+    signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+  }).catch(() => null);
+  if (!playlistRes?.ok) {
+    if (parsed.provider === "soundcloud" && playlistRes &&
+        (playlistRes.status === 429 || playlistRes.status >= 500))
+      recordScError(store, { nowMs: now ?? Date.now() });
+    return fail();
+  }
+  const text = await playlistRes.text().catch(() => "");
+  if (!text.includes("#EXTM3U") || text.includes("#EXT-X-KEY")) return fail();
+  const urls = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("#EXT-X-MAP:")) {
+      const uri = trimmed.match(/URI="([^"]+)"/)?.[1];
+      if (!uri) return fail();
+      urls.push(uri);
+    } else if (trimmed && !trimmed.startsWith("#")) {
+      urls.push(trimmed);
+    }
+  }
+  if (!urls.length || urls.length > 240) return fail();
+  const absolute = [];
+  for (const u of urls) {
+    let parsedUrl;
+    try { parsedUrl = new URL(u, stream.url); } catch { return fail(); }
+    if (parsedUrl.protocol !== "https:" || !isStreamHostOk(parsedUrl.hostname))
+      return fail();
+    absolute.push(parsedUrl.href);
+  }
+  const chunks = new Array(absolute.length);
+  let total = 0;
+  for (let i = 0; i < absolute.length; i += 8) {
+    const batch = await Promise.all(
+      absolute.slice(i, i + 8).map(async (u) => {
+        const res = await fetch(u, {
+          headers: { "user-agent": "Mozilla/5.0 (compatible; EncoreSampler/1.0)" },
+          signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined,
+        }).catch(() => null);
+        if (!res?.ok) return null;
+        return new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
+      }),
+    );
+    for (let j = 0; j < batch.length; j++) {
+      if (!batch[j]?.length) return fail();
+      total += batch[j].length;
+      if (total > MAX_PROXY_BYTES) return fail();
+      chunks[i + j] = batch[j];
+    }
+  }
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.length; }
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "audio/mp4",
+      "Content-Length": String(total),
+      "Cache-Control": "private, no-store",
+      "Accept-Ranges": "none",
+      "Content-Disposition": "inline",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 }
 
 async function resolveSampler(params, flags, limit, env, now) {
