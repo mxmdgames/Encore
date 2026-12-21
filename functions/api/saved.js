@@ -203,9 +203,13 @@ export async function onRequestPost({ request, env, fetchImpl }) {
       // Confirmation goes out immediately (UI says "check your
       // email"); cadence-gated inside, daily checker is the
       // retry path. Failure never changes the constant response.
-      await sendConfirmationIfDue({
+      const confirmOutcome = await sendConfirmationIfDue({
         store, env, email: valid.email, fetchImpl,
-      }).catch(() => {});
+      }).catch(() => "threw");
+      // Aggregate outcome counter (no address): a silent
+      // not_due/failed must be visible in stats, not just ok:true.
+      countStats(store, { [`email_confirm_${confirmOutcome}`]: 1 },
+        { fetchImpl }).catch(() => {});
       // Constant response: created/existing/active/pending and
       // subscription count are never revealed (enumeration oracle).
       return json({ ok: true });
