@@ -1,7 +1,7 @@
 {
-  "name": "Encore — Live music near you, tonight",
+  "name": "Encore — Music by the people for the people",
   "short_name": "Encore",
-  "description": "Concerts near you with playable artist samplers. No account, no tracking.",
+  "description": "Music by the people for the people. Concerts near you with playable artist samplers. No account, no tracking.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

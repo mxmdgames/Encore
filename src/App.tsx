@@ -2958,7 +2958,7 @@ export function App() {
           <p className="text-2xl font-extrabold tracking-tight">
             Encore<span className="text-[#1db954]">.</span>
           </p>
-          <p className="text-xs text-[#b3b3b3]">Live music near you, tonight</p>
+          <p className="text-xs text-[#b3b3b3]">Music by the people for the people</p>
         </div>
         <nav aria-label="Main" className="rounded-lg bg-[#121212] px-3 py-3">
           <button
@@ -3117,6 +3117,9 @@ export function App() {
                 <div className="min-w-0 md:hidden">
                   <p className="text-xl leading-none font-extrabold tracking-tight">
                     Encore<span className="text-[#1db954]">.</span>
+                  </p>
+                  <p className="mt-1 text-[11px] leading-tight text-[#b3b3b3]">
+                    Music by the people for the people
                   </p>
                 </div>
                 <button
