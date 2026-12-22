@@ -47,6 +47,30 @@
       "destination": "/api/not-found?seo=phoenix-weekend"
     },
     {
+      "source": "/louisville",
+      "destination": "/api/not-found?seo=louisville"
+    },
+    {
+      "source": "/louisville/tonight",
+      "destination": "/api/not-found?seo=louisville-tonight"
+    },
+    {
+      "source": "/louisville/this-weekend",
+      "destination": "/api/not-found?seo=louisville-weekend"
+    },
+    {
+      "source": "/denver",
+      "destination": "/api/not-found?seo=denver"
+    },
+    {
+      "source": "/denver/tonight",
+      "destination": "/api/not-found?seo=denver-tonight"
+    },
+    {
+      "source": "/denver/this-weekend",
+      "destination": "/api/not-found?seo=denver-weekend"
+    },
+    {
       "source": "/venue/:slug",
       "destination": "/api/not-found?seo=venue&slug=:slug"
     },

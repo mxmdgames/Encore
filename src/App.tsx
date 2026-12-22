@@ -4333,6 +4333,16 @@ export function App() {
                 </p>
                 <p className="mt-1">Location search © OpenStreetMap contributors.</p>
                 <p className="mt-1">
+                  Concerts in{" "}
+                  <a href="/phoenix" className="underline hover:text-white">Phoenix</a>
+                  {" · "}
+                  <a href="/louisville" className="underline hover:text-white">Louisville</a>
+                  {" · "}
+                  <a href="/denver" className="underline hover:text-white">Denver</a>
+                  {" · "}
+                  <a href="/phoenix/tonight" className="underline hover:text-white">Tonight</a>
+                </p>
+                <p className="mt-1">
                   <a href="/privacy" className="underline hover:text-white">Privacy</a>
                   {" · "}
                   <a href="/terms" className="underline hover:text-white">Terms</a>

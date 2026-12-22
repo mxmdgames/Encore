@@ -2,4 +2,16 @@
 /terms /terms.html 200
 /disclosure /disclosure.html 200
 /submit /submit.html 200
+/phoenix /api/not-found?seo=phoenix 200
+/phoenix/tonight /api/not-found?seo=phoenix-tonight 200
+/phoenix/this-weekend /api/not-found?seo=phoenix-weekend 200
+/louisville /api/not-found?seo=louisville 200
+/louisville/tonight /api/not-found?seo=louisville-tonight 200
+/louisville/this-weekend /api/not-found?seo=louisville-weekend 200
+/denver /api/not-found?seo=denver 200
+/denver/tonight /api/not-found?seo=denver-tonight 200
+/denver/this-weekend /api/not-found?seo=denver-weekend 200
+/venue/:slug /api/not-found?seo=venue&slug=:slug 200
+/robots.txt /api/not-found?seo=robots 200
+/sitemap.xml /api/not-found?seo=sitemap 200
 /*    /index.html   200
