@@ -119,6 +119,54 @@
       "destination": "/api/not-found?seo=albuquerque-weekend"
     },
     {
+      "source": "/portland",
+      "destination": "/api/not-found?seo=portland"
+    },
+    {
+      "source": "/portland/tonight",
+      "destination": "/api/not-found?seo=portland-tonight"
+    },
+    {
+      "source": "/portland/this-weekend",
+      "destination": "/api/not-found?seo=portland-weekend"
+    },
+    {
+      "source": "/atlanta",
+      "destination": "/api/not-found?seo=atlanta"
+    },
+    {
+      "source": "/atlanta/tonight",
+      "destination": "/api/not-found?seo=atlanta-tonight"
+    },
+    {
+      "source": "/atlanta/this-weekend",
+      "destination": "/api/not-found?seo=atlanta-weekend"
+    },
+    {
+      "source": "/philadelphia",
+      "destination": "/api/not-found?seo=philadelphia"
+    },
+    {
+      "source": "/philadelphia/tonight",
+      "destination": "/api/not-found?seo=philadelphia-tonight"
+    },
+    {
+      "source": "/philadelphia/this-weekend",
+      "destination": "/api/not-found?seo=philadelphia-weekend"
+    },
+    {
+      "source": "/washington-dc",
+      "destination": "/api/not-found?seo=washington-dc"
+    },
+    {
+      "source": "/washington-dc/tonight",
+      "destination": "/api/not-found?seo=washington-dc-tonight"
+    },
+    {
+      "source": "/washington-dc/this-weekend",
+      "destination": "/api/not-found?seo=washington-dc-weekend"
+    },
+    {
       "source": "/artist/:city/:slug",
       "destination": "/api/not-found?seo=artist-share&city=:city&slug=:slug"
     },

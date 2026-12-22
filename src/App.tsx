@@ -2608,10 +2608,20 @@ export function App() {
 
   // One share path for night + playlist links: native share
   // sheet, else clipboard, else an honest manual-copy toast.
-  // Shared URLs stay clean — no utm or tracking params.
+  // Shared URLs carry only the aggregate share bucket
+  // (utm_source=share) so the loop is measurable in Weekly
+  // Intent; no identifiers, canonicals stay clean.
   async function shareLink(opts: {
     title: string; text: string; url: string; copiedToast: string;
   }) {
+    try {
+      const u = new URL(opts.url);
+      if (!u.searchParams.has("utm_source")) {
+        u.searchParams.set("utm_source", "share");
+        u.searchParams.set("utm_medium", "social");
+        opts = { ...opts, url: u.toString() };
+      }
+    } catch { /* unparseable URL shares as-is */ }
     try {
       if (navigator.share) {
         await navigator.share({ title: opts.title, text: opts.text, url: opts.url });
@@ -4487,6 +4497,14 @@ export function App() {
                   <a href="/colorado-springs" className="underline hover:text-white">Colorado Springs</a>
                   {" · "}
                   <a href="/albuquerque" className="underline hover:text-white">Albuquerque</a>
+                  {" · "}
+                  <a href="/portland" className="underline hover:text-white">Portland</a>
+                  {" · "}
+                  <a href="/atlanta" className="underline hover:text-white">Atlanta</a>
+                  {" · "}
+                  <a href="/philadelphia" className="underline hover:text-white">Philadelphia</a>
+                  {" · "}
+                  <a href="/washington-dc" className="underline hover:text-white">Washington</a>
                   {" · "}
                   <a href="/phoenix/tonight" className="underline hover:text-white">Phoenix tonight</a>
                 </p>

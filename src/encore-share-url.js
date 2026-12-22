@@ -42,6 +42,15 @@ const SEO_CITY_BY_PLACE = new Map(Object.entries({
   "covington|KY": "cincinnati", "norwood|OH": "cincinnati",
   "colorado springs|CO": "colorado-springs",
   "albuquerque|NM": "albuquerque",
+  "portland|OR": "portland", "beaverton|OR": "portland",
+  "gresham|OR": "portland", "vancouver|WA": "portland",
+  "atlanta|GA": "atlanta", "decatur|GA": "atlanta",
+  "east point|GA": "atlanta", "marietta|GA": "atlanta",
+  "philadelphia|PA": "philadelphia", "camden|NJ": "philadelphia",
+  "upper darby|PA": "philadelphia",
+  "washington|DC": "washington-dc", "arlington|VA": "washington-dc",
+  "alexandria|VA": "washington-dc", "silver spring|MD": "washington-dc",
+  "bethesda|MD": "washington-dc",
 }));
 
 export function seoCitySlug(place) {
