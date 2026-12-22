@@ -54,6 +54,9 @@ export interface NightLinkState {
     venue: string | null;
     date: string | null;
   } | null;
+  alerts: boolean;
+  alertArtist: string | null;
+  alertVenue: string | null;
 }
 export function decodeNightParams(search: string): NightLinkState | null;
 export function whenRange(

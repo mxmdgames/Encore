@@ -252,6 +252,9 @@ export function decodeNightParams(search) {
   const festivalsOnly = params.get("fest") === "1";
   const play = params.get("play") === "tonight";
   const playLineup = params.get("play") === "lineup";
+  const alerts = params.get("alerts") === "1";
+  const alertArtist = alerts ? cleanShareText(params.get("artist")) : null;
+  const alertVenue = alerts ? cleanShareText(params.get("venue")) : null;
   const evName = cleanShareText(params.get("ev"));
   const event = evName
     ? {
@@ -261,8 +264,8 @@ export function decodeNightParams(search) {
         date: when && isIsoDate(when) ? when : null,
       }
     : null;
-  if (!city && !when && genres.length === 0 && !play && !event) return null;
-  return { city, state, coords, when, genres, maxPrice, festivalsOnly, play, playLineup, event };
+  if (!city && !when && genres.length === 0 && !play && !event && !alerts) return null;
+  return { city, state, coords, when, genres, maxPrice, festivalsOnly, play, playLineup, event, alerts, alertArtist, alertVenue };
 }
 
 const normShare = (v) =>

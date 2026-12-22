@@ -102,14 +102,14 @@ test("share link round-trips city/date/genre/price/play", () => {
   const link = encodeNightLink({
     city: "Phoenix", state: "AZ", lat: 33.4484, lng: -112.074,
     when: "tonight", genres: ["Jazz", "Hip-Hop/Rap"], maxPrice: 50,
-    festivalsOnly: true, play: true, playLineup: false, event: null,
+    festivalsOnly: true, play: true, playLineup: false, event: null, alerts: false, alertArtist: null, alertVenue: null,
   });
   assert.ok(link.startsWith("/?"));
   const decoded = decodeNightParams(link.slice(1));
   assert.deepEqual(decoded, {
     city: "Phoenix", state: "AZ", coords: null,
     when: "tonight", genres: ["Jazz", "Hip-Hop/Rap"], maxPrice: 50,
-    festivalsOnly: true, play: true, playLineup: false, event: null,
+    festivalsOnly: true, play: true, playLineup: false, event: null, alerts: false, alertArtist: null, alertVenue: null,
   });
 });
 
@@ -177,4 +177,14 @@ test("shared event junk drops; control chars stripped", () => {
   assert.equal(d.event, null);
   const link = encodeNightLink({ event: { name: "A\u0007B" }, play: "lineup" });
   assert.equal(decodeNightParams(link.slice(1)).event.name, "A B");
+});
+
+test("alerts deep link decodes prefill, junk drops", () => {
+  const d = decodeNightParams("?city=Phoenix&state=AZ&alerts=1&artist=Khruangbin&venue=The%20Van%20Buren");
+  assert.equal(d.alerts, true);
+  assert.equal(d.alertArtist, "Khruangbin");
+  assert.equal(d.alertVenue, "The Van Buren");
+  const noAlerts = decodeNightParams("?city=Phoenix&artist=Khruangbin");
+  assert.equal(noAlerts.alerts, false);
+  assert.equal(noAlerts.alertArtist, null);
 });

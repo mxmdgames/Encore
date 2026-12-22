@@ -997,6 +997,7 @@ export function App() {
   const [updatesScope, setUpdatesScope] = useState<"artist" | "venue" | "both">("both");
   const [updatesEmail, setUpdatesEmail] = useState("");
   const [updatesBusy, setUpdatesBusy] = useState(false);
+  const [sharePrompt, setSharePrompt] = useState<string | null>(null);
   const [updatesError, setUpdatesError] = useState<string | null>(null);
   const updatesConfiguredRef = useRef<boolean | null>(null);
   const updatesSendingRef = useRef(false);
@@ -1228,6 +1229,22 @@ export function App() {
       })
       .catch(() => { /* copy stays generic; submit still tries */ });
   };
+  // SEO/share-page "Get free email alerts" deep link (?alerts=1):
+  // the visitor explicitly tapped it, so open the prefilled signup
+  // once. Artist/venue are validated listing names from the link.
+  const alertsOpenedRef = useRef(false);
+  useEffect(() => {
+    if (!nightLink?.alerts || alertsOpenedRef.current) return;
+    alertsOpenedRef.current = true;
+    openEmailSignup({
+      generic: true,
+      artist: nightLink.alertArtist ?? undefined,
+      venue: nightLink.alertVenue,
+      city: nightLink.city || place.city,
+      state: nightLink.state || place.state,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const toggleSaved = {
     mutate: (event: ConcertEvent) => {
       let result: ReturnType<typeof toggleSavedLocal> | null = null;
@@ -2578,7 +2595,10 @@ export function App() {
       play: true,
     });
     const url = `${window.location.origin}${path}`;
-    const text = `${mixHeadline.title} — hear who's playing: ${mixHeadline.sub}`;
+    const topActs = [...new Set(mixPool.events.map((e) => e.artist).filter(Boolean))].slice(0, 3);
+    const text = topActs.length
+      ? `${mixHeadline.title}: ${topActs.join(", ")}${mixPool.events.length > topActs.length ? " + more" : ""}. Hear the lineups before you pick:`
+      : `${mixHeadline.title} — hear who's playing: ${mixHeadline.sub}`;
     await shareLink({ title: mixHeadline.title, text, url,
       copiedToast: "Night link copied — send it to anyone." });
   }
@@ -2602,7 +2622,7 @@ export function App() {
     });
     const url = `${window.location.origin}${path}`;
     const title = `${event.name} — Lineup Mix`;
-    const text = `Hear the ${event.name} lineup before you go:`;
+    const text = `Hear the ${event.name} lineup before you go${event.venue && !isPlaceholderVenue(event.venue) ? ` — ${event.venue}` : ""}${place.city ? `, ${place.city}` : ""}:`;
     await shareLink({ title, text, url,
       copiedToast: "Playlist link copied — send it to anyone." });
   }
@@ -4637,6 +4657,7 @@ export function App() {
                 setToast(
                   `Almost there — check your email to confirm, and check junk or spam if it is not in your inbox. You will get updates for ${picked} near ${updatesPrompt.city}.`,
                 );
+                setSharePrompt(updatesPrompt.city);
               } catch {
                 setUpdatesError("Couldn't reach Encore — check your connection and try again.");
               } finally {
@@ -4722,6 +4743,16 @@ export function App() {
           >
             No thanks
           </button>
+        </div>
+      )}
+      {sharePrompt && !updatesPrompt && (
+        <div role="status" className="fixed right-2 bottom-24 z-50 flex w-[min(22rem,calc(100vw-1rem))] items-center gap-2 rounded-xl bg-[#282828] px-4 py-3 text-sm shadow-2xl ring-1 ring-[#1db954]/60 md:right-4">
+          <p className="min-w-0 flex-1">Know someone who picks shows by flyer alone? Send them Encore.</p>
+          <button type="button" className="shrink-0 rounded-full bg-[#1db954] px-3 py-2 font-bold text-black"
+            onClick={() => { setSharePrompt(null); void shareLink({ title: "Encore — hear the lineup before you buy the ticket", text: `Hear ${sharePrompt} concert lineups before you buy the ticket:`, url: `${window.location.origin}/?city=${encodeURIComponent(sharePrompt)}`, copiedToast: "Encore link copied — send it to anyone." }); }}>
+            Share
+          </button>
+          <button type="button" aria-label="Dismiss share prompt" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#b3b3b3] hover:text-white" onClick={() => setSharePrompt(null)}><X size={16} /></button>
         </div>
       )}
       {toast && (
