@@ -5925,6 +5925,7 @@ function EventDetail({
             <p className="text-xs font-bold tracking-wide uppercase">
               {event.isFestival ? "Festival" : "Concert"}
               {multiArtist ? ` · ${totalActs} acts listed` : ""}
+              {event.verifiedVenue ? " · ✓ Verified venue" : ""}
             </p>
             <h1 className="mt-1 text-2xl leading-tight font-extrabold tracking-tight break-words sm:text-5xl">
               {event.name}

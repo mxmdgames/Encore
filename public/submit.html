@@ -11,6 +11,7 @@ button{margin-top:24px;background:#1db954;border:0;border-radius:999px;padding:1
 <p><a href="/">← Encore</a></p>
 <h1>Submit a show</h1>
 <p>Door shows, donation shows, and local bills often never reach the big listing sites. If you run a venue or promote shows, send us yours. Every submission is reviewed by a person before it appears on Encore. Your contact email is only used to verify the show and is never shown publicly.</p>
+<p><strong>How verification works:</strong> we cross-check what you send. A contact email on your venue's own domain, a calendar page on that domain with this show on it, and a ticket link on a known ticketing site all count as proof. Approved shows publish with a Verified venue badge. Nothing publishes automatically.</p>
 <form id="f">
 <label>Artist or show name<input name="artist" required maxlength="120" autocomplete="off"></label>
 <label>Venue<input name="venue" required maxlength="120" autocomplete="off"></label>
@@ -18,8 +19,10 @@ button{margin-top:24px;background:#1db954;border:0;border-radius:999px;padding:1
 <label>State (2 letters)<input name="state" required maxlength="2" autocomplete="off"></label>
 <label>Date<input name="date" type="date" required></label>
 <label>Start time (optional)<input name="time" type="time"></label>
-<label>Link to the show or venue page (optional)<input name="link" type="url" placeholder="https://"></label>
-<label>Your contact email<input name="contact" type="email" required maxlength="254"></label>
+<label>Ticket or show link (optional, known ticketing sites verify fastest)<input name="link" type="url" placeholder="https://"></label>
+<label>Official venue website (optional, strong proof)<input name="officialSite" type="url" placeholder="https://yourvenue.com"></label>
+<label>Venue calendar page (optional, strongest proof if this show is on it)<input name="calendarUrl" type="url" placeholder="https://yourvenue.com/events"></label>
+<label>Your contact email (an address on the venue domain verifies fastest)<input name="contact" type="email" required maxlength="254"></label>
 <input class="hp" name="website" tabindex="-1" autocomplete="off" aria-hidden="true">
 <button type="submit">Submit for review</button>
 <p id="msg" role="status"></p>
@@ -39,7 +42,9 @@ document.getElementById('f').addEventListener('submit', async (e) => {
     });
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
-      msg.textContent = 'Got it. Your show is in the review queue. Thank you for keeping local music visible.';
+      msg.textContent = 'Got it. Your show is in the review queue' +
+        (body.tier ? ' (verification tier: ' + body.tier + ')' : '') +
+        '. A person approves it before it appears. Thank you for keeping local music visible.';
       e.target.reset();
     } else {
       msg.textContent = body?.error?.message || 'That did not go through. Check the fields and try again.';

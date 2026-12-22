@@ -1,11 +1,18 @@
 import { apiError, json } from "../../lib/http.js";
-import { handleAdminStats, handleAdminSubscribers } from "../../lib/admin-stats.js";
+import {
+  handleAdminQueue, handleAdminReview, handleAdminStats,
+  handleAdminSubscribers,
+} from "../../lib/admin-stats.js";
+import {
+  gatherSignals, isDuplicateShow, scoreVerification, storeClaim,
+  venueSubmitOff,
+} from "../../lib/venue-verify.js";
 import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue, sendWelcomeUpdate } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
-  storeSubmission, validateSubmission,
+  storeSubmission, validateClaim, validateSubmission,
 } from "../../lib/submit-show.js";
 import {
   callerWindowId, chargeWindowCounter,
@@ -97,6 +104,8 @@ export async function onRequestGet({ request, env, fetchImpl }) {
     return handleAdminStats({ request, env, fetchImpl });
   if (action === "admin-subscribers")
     return handleAdminSubscribers({ request, env, fetchImpl });
+  if (action === "admin-queue")
+    return handleAdminQueue({ request, env, fetchImpl });
   if (action === "check") {
     // Daily cron only (vercel.json). Requires CRON_SECRET env;
     // Vercel cron sends it as a Bearer token. Never public.
@@ -202,10 +211,18 @@ export async function onRequestPost({ request, env, fetchImpl }) {
       await countStats(store, { [k]: 1 }, { fetchImpl });
     return json({ ok: true });
   }
-  if (action === "submit-show") {
-    // Venue/promoter show submission for review (phase 1: stored,
-    // never auto-published; contact info never public).
+  if (action === "admin-review") {
+    const body = await request.json().catch(() => ({}));
+    return handleAdminReview({ request, env, fetchImpl, body });
+  }
+  if (action === "venue-claim" || action === "submit-show") {
+    // Venue claim + show submission for review: verification
+    // signals are gathered and scored (lib/venue-verify.js), a
+    // human approves in the admin queue, only then does a show
+    // publish. Contact info never public.
     if (!store) return unconfigured();
+    if (venueSubmitOff(env))
+      return apiError(503, "submissions_off", "Submissions are paused");
     if (!sameSite(request))
       return apiError(403, "forbidden", "Cross-site refused");
     if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? ""))
@@ -220,13 +237,41 @@ export async function onRequestPost({ request, env, fetchImpl }) {
     let body;
     try { body = await request.json(); }
     catch { return apiError(400, "validation", "Invalid JSON"); }
+    if (action === "venue-claim") {
+      const valid = validateClaim(body);
+      if (valid.honeypot) return json({ ok: true }); // silent drop
+      if (valid.error) return apiError(400, "validation", valid.error);
+      try {
+        const checks = await gatherSignals(
+          { claim: valid.claim, show: null }, fetchImpl).catch(() => ({}));
+        const claim = { ...valid.claim,
+          verification: scoreVerification(checks) };
+        await storeClaim(store, claim, fetchImpl);
+        await countStats(store, { venue_claims: 1 }, { fetchImpl }).catch(() => {});
+        return json({ ok: true, status: "pending-review",
+          claimId: claim.id, tier: claim.verification.tier,
+          signals: claim.verification.signals });
+      } catch {
+        return apiError(502, "store_unavailable", "Couldn't save that — try again");
+      }
+    }
     const valid = validateSubmission(body);
     if (valid.honeypot) return json({ ok: true }); // silent drop
     if (valid.error) return apiError(400, "validation", valid.error);
     try {
-      await storeSubmission(store, valid.submission, fetchImpl);
+      const sub = valid.submission;
+      const duplicate = await isDuplicateShow(store, sub, fetchImpl)
+        .catch(() => false);
+      const checks = await gatherSignals({
+        claim: { venue: sub.venue, contactEmail: sub.contact,
+          officialSite: sub.officialSite, calendarUrl: sub.calendarUrl },
+        show: sub, duplicate,
+      }, fetchImpl).catch(() => ({}));
+      sub.verification = scoreVerification(checks);
+      await storeSubmission(store, sub, fetchImpl);
       await countStats(store, { shows_submitted: 1 }, { fetchImpl }).catch(() => {});
-      return json({ ok: true, status: "pending-review" });
+      return json({ ok: true, status: "pending-review",
+        tier: sub.verification.tier, signals: sub.verification.signals });
     } catch {
       return apiError(502, "store_unavailable", "Couldn't save that — try again");
     }
