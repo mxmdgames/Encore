@@ -6,8 +6,7 @@
 // song never plays twice in one queue. Exact-artist guards live
 // upstream (lib/embeds.js) and are untouched here.
 //
-// Autoplayable-full refinement (2026-12-15, Kim: "bandcamp
-// autoplaying but SoundCloud is not"): encrypted-HLS-only
+// Autoplayable-full refinement (2026-12-15): encrypted-HLS-only
 // SoundCloud tracks resolve to embed-only (no native audioUrl),
 // and cross-origin embed iframes cannot autoplay on iOS — a queue
 // that leads with (or advances into) one goes silent. Bandcamp

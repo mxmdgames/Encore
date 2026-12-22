@@ -1,6 +1,6 @@
 // Email-updates signup prompt state (client).
 //
-// Kim's rule (2026-12-21): EVERY heart press prompts for email
+// Product rule (2026-12-21): EVERY heart press prompts for email
 // signup unless the user is already subscribed to that artist or
 // venue on this device. No once-per-session gate, no dismissal
 // cooldown, no save-only gate — dismissing the prompt means the

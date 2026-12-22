@@ -11,7 +11,7 @@
 // Update flow: new SW skipWaiting + clients.claim; hashed assets
 // mean an old shell can never load a mismatched bundle, and the
 // next navigation fetches fresh HTML, so users are never stranded.
-const VERSION = "encore-sw-v2";
+const VERSION = "encore-sw-v3";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets`;
 
@@ -44,7 +44,10 @@ self.addEventListener("fetch", (e) => {
         const res = await fetch(req);
         // Only a successful HTML shell may become the offline
         // fallback — an error/JSON response must never pose as it.
-        if (res.ok &&
+        // Only the home shell may become the offline fallback:
+        // caching /phoenix or /privacy here would make offline "/"
+        // render that page instead of the app.
+        if (res.ok && (url.pathname === "/" || url.pathname === "/index.html") &&
             (res.headers.get("content-type") ?? "").includes("text/html")) {
           const cache = await caches.open(SHELL);
           cache.put("/", res.clone()).catch(() => {});
