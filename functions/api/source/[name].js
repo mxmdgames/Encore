@@ -74,7 +74,7 @@ const CACHE_STALE =
 // HEAD never fans out (spec §2.3): answered without upstream work.
 export const onRequestHead = () => methodNotAllowed("GET");
 
-function respond(body, { appliedForce = false, stale = false, retryAfterSec = null, cacheState = null } = {}) {
+function respond(body, { appliedForce = false, stale = false, retryAfterSec = null, cacheState = null, cacheControl = null } = {}) {
   const out = {
     ...body,
     ...(appliedForce ? { forceRefresh: "applied" } : {}),
@@ -91,7 +91,12 @@ function respond(body, { appliedForce = false, stale = false, retryAfterSec = nu
     return json(out, { cache: CACHE_FAIL_60, headers });
   if (stale) return json(out, { cache: CACHE_STALE, headers });
   return json(out, {
-    cache: body.status === "ok" && !body.degraded ? CACHE_CLEAN : CACHE_DEGRADED,
+    // cacheControl overrides headers only, never the body: a stale
+    // city-cache serve must not be re-cached at the edge on clean
+    // terms, but it also must not gain stale/degraded body flags
+    // (the shim would disclose it as a partial lane).
+    cache: cacheControl ??
+      (body.status === "ok" && !body.degraded ? CACHE_CLEAN : CACHE_DEGRADED),
     headers,
   });
 }
@@ -110,7 +115,7 @@ const forceSuppressed = (retryAfterSec) => json(
   { status: 429, cache: "no-store", headers: { "Retry-After": String(retryAfterSec) } },
 );
 
-export async function onRequestGet({ request, params, env, now }) {
+export async function onRequestGet({ request, params, env, now, waitUntil }) {
   const nowMs = now ?? Date.now();
   const mode = limiterMode(env);
   const name = String(params.name || "").toLowerCase();
@@ -216,7 +221,8 @@ export async function onRequestGet({ request, params, env, now }) {
       hit?.body ? { city_cache_hits: 1 } : { city_cache_misses: 1 },
       { nowMs }).catch(() => {});
     if (hit?.body) {
-      const { ageMs, fresh } = freshnessOf(hit.entry, nowMs);
+      const { ageMs, fresh, remainingFreshMs } =
+        freshnessOf(hit.entry, nowMs);
       const body = {
         ...refilterBody(hit.body, { nowMs, start: query.start ?? null }),
         cacheAgeSeconds: Math.max(0, Math.floor(ageMs / 1000)),
@@ -225,9 +231,13 @@ export async function onRequestGet({ request, params, env, now }) {
       touchRecent(store, hit.hash, { nowMs });
       if (!fresh) {
         // Stale-while-revalidate: serve now; one lock-holder
-        // refreshes in the background (best-effort on serverless —
-        // the daily cron warming is the guaranteed refresh).
-        (async () => {
+        // refreshes in the background. Register with waitUntil
+        // (Cloudflare context / Vercel adapter) so the platform
+        // keeps the invocation alive past the response — a bare
+        // fire-and-forget promise is routinely killed on
+        // serverless, leaving the stale entry (and its 120s lock)
+        // in place. Daily cron warming stays the backstop.
+        const refresh = (async () => {
           if (!(await acquireRefreshLock(store, hit.hash))) return;
           const freshBody = await getSourceEvents(name, query,
             { now: Date.now(), env });
@@ -235,8 +245,22 @@ export async function onRequestGet({ request, params, env, now }) {
           await writeCityCache(store, key, freshBody,
             { source: name, query }, { nowMs: Date.now() });
         })().catch(() => {});
+        if (typeof waitUntil === "function") waitUntil(refresh);
       }
-      return respond(body, { cacheState: fresh ? "hit" : "stale" });
+      return respond(body, {
+        cacheState: fresh ? "hit" : "stale",
+        // Fresh hit: cap edge lifetime at the remaining fresh
+        // window so the CDN copy cannot serve past it (then SWR
+        // for up to 1h on top). Stale serve: CACHE_STALE terms —
+        // previously this fell through to CACHE_CLEAN
+        // (s-maxage=900 + SWR=3600), re-caching a >6h-old body at
+        // the edge as fresh and suppressing the origin hits that
+        // trigger revalidation; with fetchedAt = oldest lane
+        // (min), one such lane made the whole city read stale.
+        cacheControl: fresh
+          ? `public, max-age=60, s-maxage=${Math.max(0, Math.min(900, Math.floor(remainingFreshMs / 1000)))}, stale-while-revalidate=3600`
+          : CACHE_STALE,
+      });
     }
   }
   if (gateBody)

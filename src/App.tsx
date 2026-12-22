@@ -108,6 +108,7 @@ import {
   whenRange,
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
+import { eventSharePath } from "./encore-share-url.js";
 import {
   hasAnySignup,
   peekPrompt,
@@ -427,6 +428,7 @@ function PosterFallback({ name, small }: { name: string; small?: boolean }) {
 function fmtDate(iso: string): string {
   const [y = 1970, m = 1, d = 1] = iso.split("-").map(Number);
   const date = new Date(y, m - 1, d);
+  if (!Number.isFinite(date.getTime()) || date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return "Date TBA";
   const opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
   if (y !== new Date().getFullYear()) opts.year = "numeric";
   return date.toLocaleDateString("en-US", opts);
@@ -802,6 +804,64 @@ function announce(
   });
 }
 
+// Modal dialog focus contract (filters sheet P0-3, generalized):
+// focus moves in on open (initialSelector match first, else first
+// focusable), Tab/Shift+Tab trap inside, Escape closes, and focus
+// returns to the opener on close. Every aria-modal dialog must use
+// this — a modal that never receives focus strands keyboard/SR
+// users on the page behind it.
+function useModalFocus(
+  open: boolean,
+  sheetRef: { current: HTMLElement | null },
+  onClose: () => void,
+  initialSelector?: string,
+) {
+  useEffect(() => {
+    if (!open) return;
+    const returnTo =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusables = () =>
+      sheetRef.current
+        ? [...sheetRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+          )].filter((el) => el.offsetParent !== null || el === document.activeElement)
+        : [];
+    const t = setTimeout(() => {
+      const initial = initialSelector
+        ? sheetRef.current?.querySelector<HTMLElement>(initialSelector)
+        : null;
+      (initial ?? focusables()[0])?.focus();
+    }, 0);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { onClose(); return; }
+      if (e.key !== "Tab") return;
+      const els = focusables();
+      if (els.length === 0) return;
+      const first = els[0];
+      const last = els[els.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      } else if (!sheetRef.current?.contains(document.activeElement)) {
+        // Focus escaped (e.g. opener re-render): pull it back in.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("keydown", onKey);
+      returnTo?.focus();
+    };
+    // onClose is a stable setState wrapper at every call site.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+}
+
 export function App() {
   const queryClient = useQueryClient();
   // Shareable night link: /?city=Phoenix&state=AZ&when=tonight&
@@ -869,43 +929,8 @@ export function App() {
   const filterSheetRef = useRef<HTMLDivElement>(null);
   // P0-4 (zz-design-verify-2110): filters are a fixed overlay sheet, not
   // an inline panel — opening them must never push first art down
-  // (measured 140 -> 584 inline). Escape closes the sheet. P0-3 pass:
-  // focus moves into the sheet on open, Tab is trapped inside it, and
-  // focus returns to the chip that opened it on close (measured before:
-  // focus never entered, Tab escaped to the page, no restore).
-  useEffect(() => {
-    if (!filtersOpen) return;
-    const returnTo =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const focusables = () =>
-      filterSheetRef.current
-        ? [...filterSheetRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), a[href]',
-          )]
-        : [];
-    const t = setTimeout(() => focusables()[0]?.focus(), 0);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setFiltersOpen(false);
-      if (e.key !== "Tab") return;
-      const els = focusables();
-      if (els.length === 0) return;
-      const first = els[0];
-      const last = els[els.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("keydown", onKey);
-      returnTo?.focus();
-    };
-  }, [filtersOpen]);
+  // (measured 140 -> 584 inline). Focus contract: useModalFocus.
+  useModalFocus(filtersOpen, filterSheetRef, () => setFiltersOpen(false));
   // P0-1 fold: no search field on mobile home at rest; the bottom-nav
   // Search tab opens the search view (this flag) with the one input.
   const [searchOpen, setSearchOpen] = useState(false);
@@ -919,6 +944,11 @@ export function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
   const [locationOpen, setLocationOpen] = useState(false);
+  const locationSheetRef = useRef<HTMLDivElement>(null);
+  // aria-modal dialog: same focus contract as filters, landing on
+  // the city/ZIP input (the primary action), not the close button.
+  useModalFocus(locationOpen, locationSheetRef,
+    () => setLocationOpen(false), 'input[name="query"]');
   const [locationInput, setLocationInput] = useState("");
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationCandidates, setLocationCandidates] = useState<Place[]>([]);
@@ -991,6 +1021,16 @@ export function App() {
     generic?: boolean;
     saved?: boolean;
   } | null>(null);
+  // Email prompt is a NON-modal dialog (no aria-modal, no trap, no
+  // focus steal on heart tap) — but Escape must still dismiss it.
+  useEffect(() => {
+    if (!updatesPrompt) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setUpdatesPrompt(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [updatesPrompt]);
   const [updatesArtist, setUpdatesArtist] = useState("");
   const [updatesVenue, setUpdatesVenue] = useState("");
   const [emailAlertsOn, setEmailAlertsOn] = useState(() => hasAnySignup());
@@ -1172,6 +1212,21 @@ export function App() {
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
     retry: 1,
+    // Stale-while-revalidate, client half: fetchedAt is the OLDEST
+    // answering lane (min), so one lane served from the >6h city
+    // cache makes the whole city read stale while the server
+    // refreshes it in the background. Poll briefly (90s, for at
+    // most ~10min after this fetch) to pick up the refreshed lane
+    // instead of showing the stale timestamp all session; bounded
+    // so a lane that never refreshes cannot poll forever.
+    refetchInterval: (query) => {
+      const fetchedAt = query.state.data?.fetchedAt;
+      if (!fetchedAt) return false;
+      const ageMs = Date.now() - Date.parse(fetchedAt);
+      if (!Number.isFinite(ageMs) || ageMs <= 6 * 3600_000) return false;
+      return Date.now() - query.state.dataUpdatedAt <= 10 * 60_000
+        ? 90_000 : false;
+    },
   });
 
   // Saved Shows live only on this device (localStorage) — no server
@@ -2603,11 +2658,13 @@ export function App() {
       copiedToast: "Night link copied — send it to anyone." });
   }
 
-  // Share one show's playlist: link reopens this event (matched by
-  // public name/date/venue in the recipient's browse pool) with
-  // Lineup Mix / sampler autoplay intent. City/state only.
+  // Share one show: prefer the artist/venue share page
+  // (/artist/<city>/<slug>) — OG card, alerts CTA, internal links,
+  // and its Hear-it button cues this bill. Fail-closed: unknown
+  // city or generic artist falls back to the night link, which
+  // reopens this event with Lineup Mix autoplay intent.
   async function shareEventPlaylist(event: ConcertEvent) {
-    const path = encodeNightLink({
+    const path = eventSharePath(event, place, isPlaceholderVenue) ?? encodeNightLink({
       city: place.city,
       state: place.state,
       when: event.date,
@@ -3014,7 +3071,7 @@ export function App() {
         aria-live="assertive"
         aria-atomic="true"
       />
-      <aside className="hidden h-full w-72 shrink-0 flex-col gap-2 p-2 md:flex">
+      <aside className="encore-sidebar hidden h-full w-72 shrink-0 flex-col gap-2 p-2 md:flex">
         <div className="rounded-lg bg-[#121212] px-4 pt-4 pb-2">
           <p className="text-2xl font-extrabold tracking-tight">
             Encore<span className="text-[#1db954]">.</span>
@@ -3203,7 +3260,7 @@ export function App() {
                 <span className="min-w-0 flex-1">
                   <span className="block font-extrabold">Get email alerts</span>
                   <span className="block text-sm text-[#b3b3b3]">
-                    Free alerts for any artist or venue: current dates right away, new-date alerts, and a weekly reminder. No spam, unsubscribe anytime.
+                    Free alerts for any artist or venue: current dates right away, new-date alerts, and a weekly reminder when your favorites have upcoming dates. No spam, unsubscribe anytime.
                   </span>
                 </span>
                 <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
@@ -4363,7 +4420,7 @@ export function App() {
                     <span className="block font-extrabold">Never miss a show near {place.city}</span>
                     <span className="block text-sm text-[#b3b3b3]">
                       Free email alerts for artists and venues you heart: current
-                      dates right away, new-date alerts, and a weekly reminder.
+                      dates right away, new-date alerts, and a weekly reminder when your favorites have upcoming dates.
                       One confirmation email first — no spam, unsubscribe anytime.
                     </span>
                   </span>
@@ -4410,8 +4467,8 @@ export function App() {
                   {anyAffiliate(AFFILIATE_CONFIG)
                     ? " Some ticket links are paid links — Encore may earn a commission at no extra cost to you."
                     : " Encore is not affiliated with Spotify, artists, venues, or ticket sellers."}
-                  {!loading.suppressCityClaims && eventsQuery.data?.fetchedAt
-                    ? ` Listings as of ${fmtAsOf(eventsQuery.data.fetchedAt) ?? "Invalid Date"}.`
+                  {!loading.suppressCityClaims && eventsQuery.data?.fetchedAt && fmtAsOf(eventsQuery.data.fetchedAt)
+                    ? ` Listings as of ${fmtAsOf(eventsQuery.data.fetchedAt)}.`
                     : ""}
                 </p>
                 <p className="mt-1">Location search © OpenStreetMap contributors.</p>
@@ -4423,7 +4480,15 @@ export function App() {
                   {" · "}
                   <a href="/denver" className="underline hover:text-white">Denver</a>
                   {" · "}
-                  <a href="/phoenix/tonight" className="underline hover:text-white">Tonight</a>
+                  <a href="/tucson" className="underline hover:text-white">Tucson</a>
+                  {" · "}
+                  <a href="/cincinnati" className="underline hover:text-white">Cincinnati</a>
+                  {" · "}
+                  <a href="/colorado-springs" className="underline hover:text-white">Colorado Springs</a>
+                  {" · "}
+                  <a href="/albuquerque" className="underline hover:text-white">Albuquerque</a>
+                  {" · "}
+                  <a href="/phoenix/tonight" className="underline hover:text-white">Phoenix tonight</a>
                 </p>
                 <SocialLinks />
                 <p className="mt-1">
@@ -4571,7 +4636,7 @@ export function App() {
                 : updatesScope === "both" && updatesPrompt.venue
                   ? `artist ${updatesPrompt.artist} or venue ${updatesPrompt.venue} announces near ${updatesPrompt.city}`
                   : `artist ${updatesPrompt.artist} announces near ${updatesPrompt.city}`}
-            , and a weekly reminder of your favorites. No spam,
+            , and a weekly reminder when your favorites have upcoming dates. No spam,
             unsubscribe anytime.
           </p>
           {!updatesPrompt.generic && updatesPrompt.venue && (
@@ -5056,7 +5121,8 @@ export function App() {
           onClick={() => setLocationOpen(false)}
         >
           <div
-            className="cs-fade-in w-full max-w-md rounded-xl bg-[#282828] p-5 shadow-2xl"
+            ref={locationSheetRef}
+            className="cs-fade-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-xl bg-[#282828] p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between">

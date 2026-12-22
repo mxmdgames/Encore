@@ -139,8 +139,8 @@
       "destination": "/api/not-found?seo=sitemap"
     },
     {
-      "source": "/((?!api/).*)",
-      "destination": "/index.html"
+      "source": "/((?!api/).+)",
+      "destination": "/api/not-found?seo=not-found"
     }
   ],
   "headers": [

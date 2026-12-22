@@ -58,6 +58,21 @@
   }
 }
 
+/* Landscape phone (wide enough for md:, ~360-430px tall): the 288px
+   desktop sidebar ate a third of the width and its saved-list column
+   starved the show grid. Narrow it (nav/saved/email stay reachable —
+   hiding it would strand navigation, since the bottom nav is
+   md:hidden) and shrink the pre-measure stack default to match the
+   short viewport. Height-gated so tablets/desktops are untouched. */
+@media (min-width: 768px) and (max-height: 500px) and (orientation: landscape) {
+  :root {
+    --encore-stack-h: calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+  .encore-sidebar {
+    width: 11.5rem;
+  }
+}
+
 body {
   font-family:
     "Helvetica Neue", Helvetica, Arial, system-ui, -apple-system, sans-serif;

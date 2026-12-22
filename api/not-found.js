@@ -74,7 +74,8 @@ async function handleSeo({request,env}){
       for(const [slug,v] of Object.entries(VENUES).filter(([,v])=>v.citySlug===city.slug)){
         const r=renderSeoPage({route:"venue",slug,events:data.events,env,nowMs,
           refreshedAtMs:data.refreshedAtMs,stale:data.stale,partial:data.partial});
-        if(r.indexable) passing.add(`/venue/${slug}`);
+        if(r.indexable){ passing.add(`/venue/${slug}`);
+          if(Number.isFinite(data.refreshedAtMs)) lastmod[`/venue/${slug}`]=cityToday(city.tz,data.refreshedAtMs); }
       }
     }));
     return new Response(renderSitemap(nowMs,passing,lastmod),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"public, max-age=0, s-maxage=21600, stale-while-revalidate=3600"}});

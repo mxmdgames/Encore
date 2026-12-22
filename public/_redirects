@@ -29,4 +29,4 @@
 /venue/:slug /api/not-found?seo=venue&slug=:slug 200
 /robots.txt /api/not-found?seo=robots 200
 /sitemap.xml /api/not-found?seo=sitemap 200
-/*    /index.html   200
+/*    /api/not-found?seo=not-found   404
