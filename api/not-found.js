@@ -1,7 +1,7 @@
 import { apiError } from "../lib/http.js";
 import { adapt } from "../lib/vercel-adapter.js";
 import { handleOut } from "../lib/out-click.js";
-import { SEO_ROUTES, VENUES, CITIES, cityForRoute, cityToday, renderSeoPage, renderSharePage, renderRobots, renderSitemap, render404, filterEvents } from "../lib/seo-pages.js";
+import { SEO_ROUTES, VENUES, CITIES, cityForRoute, cityToday, renderSeoPage, renderSharePage, renderRobots, renderSitemap, render404, filterEvents, seoCacheControl, sitemapCacheControl, gateHeader } from "../lib/seo-pages.js";
 import { onRequestGet as sourceGet } from "../functions/api/source/[name].js";
 import { cacheStore, readCityCache, freshnessOf, PREWARM_SOURCES, refilterBody } from "../lib/city-cache.js";
 import { canonicalizeSourceQuery } from "../lib/source-canonical.js";
@@ -12,10 +12,10 @@ const SEO_SOURCES=[...PREWARM_SOURCES,"venue"];
 // live through the real source lanes (same gates/rate limits/cache writes
 // as the app) so a first crawler/visitor still gets real shows and the
 // cache is warm for everyone after. Never hardcoded events.
-async function cityEvents(env,city,request){
+async function cityEvents(env,city,request,waitUntil){
   const place={city:city.name,state:city.state,lat:city.lat,lng:city.lng};
   try{
-    const store=cacheStore(env); const all=[]; const missing=[];
+    const store=cacheStore(env); const all=[]; const missing=[]; const staleLanes=[];
     let refreshedAtMs=null, stale=false, partial=false;
     const noteFreshness=(ms,isStale)=>{
       if(Number.isFinite(ms)) refreshedAtMs=refreshedAtMs==null?ms:Math.min(refreshedAtMs,ms);
@@ -29,18 +29,34 @@ async function cityEvents(env,city,request){
         if(hit?.body?.events){
           all.push(...refilterBody(hit.body,{nowMs:Date.now()}).events);
           const fetchedMs=Date.parse(hit.body.fetchedAt??"");
-          noteFreshness(Number.isFinite(fetchedMs)?fetchedMs:hit.entry?.storedAt,
-            hit.entry?!freshnessOf(hit.entry,Date.now()).fresh:false);
+          const isStale=hit.entry?!freshnessOf(hit.entry,Date.now()).fresh:false;
+          if(isStale) staleLanes.push(source);
+          noteFreshness(Number.isFinite(fetchedMs)?fetchedMs:hit.entry?.storedAt,isStale);
         }
         else missing.push(source);
       }));
     } else missing.push(...SEO_SOURCES);
+    // Stale cache hits serve this render honestly labeled, but the
+    // SEO path reads Redis directly and used to never trigger the
+    // source handler's stale-while-revalidate refresh — a city
+    // could stay stale/noindex until app traffic warmed it. Route
+    // stale lanes through sourceGet in the background (its refresh
+    // lock dedupes; waitUntil keeps the invocation alive for it).
+    if(staleLanes.length){
+      const origin=new URL(request.url).origin;
+      for(const source of staleLanes){
+        const qs=new URLSearchParams(place).toString();
+        const revalidate=sourceGet({request:new Request(`${origin}/api/source/${source}?${qs}`,{headers:request.headers}),params:{name:source},env,waitUntil})
+          .then(res=>res.text()).catch(()=>{});
+        if(typeof waitUntil==="function") waitUntil(revalidate);
+      }
+    }
     if(missing.length){
       const origin=new URL(request.url).origin;
       await Promise.all(missing.map(async source=>{
         try{
           const qs=new URLSearchParams(place).toString();
-          const res=await sourceGet({request:new Request(`${origin}/api/source/${source}?${qs}`,{headers:request.headers}),params:{name:source},env});
+          const res=await sourceGet({request:new Request(`${origin}/api/source/${source}?${qs}`,{headers:request.headers}),params:{name:source},env,waitUntil});
           const body=await res.json().catch(()=>null);
           if(body?.events?.length) all.push(...body.events);
           if(!body||body.status==="down"||body.status==="timeout"||body.degraded) partial=true;
@@ -53,7 +69,7 @@ async function cityEvents(env,city,request){
 }
 const htmlRes=(body,{status=200,cache="public, max-age=0, s-maxage=900, stale-while-revalidate=3600",extra={}}={})=>new Response(body,{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":cache,"X-Content-Type-Options":"nosniff","Referrer-Policy":"strict-origin-when-cross-origin",...extra}});
 const noindexIf=(indexable)=>indexable?{}:{"X-Robots-Tag":"noindex, follow"};
-async function handleSeo({request,env}){
+async function handleSeo({request,env,waitUntil}){
   const url=new URL(request.url); const seo=url.searchParams.get("seo");
   if(!SEO_ROUTES.includes(seo)) return htmlRes(render404(),{status:404,cache:"no-store"});
   if(seo==="robots") return new Response(renderRobots(),{headers:{"Content-Type":"text/plain; charset=utf-8","Cache-Control":"public, max-age=0, s-maxage=21600"}});
@@ -62,9 +78,12 @@ async function handleSeo({request,env}){
     // listed; thin/degraded/stale pages leave the sitemap the same
     // render they gain noindex. Cache-first per city, CDN-cached.
     const nowMs=Date.now(); const passing=new Set(); const lastmod={};
-    await Promise.all(Object.values(CITIES).map(async city=>{
-      const data=await cityEvents(env,city,request);
-      if(!data) return;
+    // Sequential per city: 11 cities x 7 lanes in parallel bursts
+    // the shared fan-out budget and can make the sitemap itself
+    // the cause of partial/noindex verdicts. Cache hits stay fast.
+    for(const city of Object.values(CITIES)){
+      const data=await cityEvents(env,city,request,waitUntil);
+      if(!data) continue;
       for(const route of [city.slug,`${city.slug}-tonight`,`${city.slug}-weekend`]){
         const r=renderSeoPage({route,events:data.events,env,nowMs,
           refreshedAtMs:data.refreshedAtMs,stale:data.stale,partial:data.partial});
@@ -77,27 +96,28 @@ async function handleSeo({request,env}){
         if(r.indexable){ passing.add(`/venue/${slug}`);
           if(Number.isFinite(data.refreshedAtMs)) lastmod[`/venue/${slug}`]=cityToday(city.tz,data.refreshedAtMs); }
       }
-    }));
-    return new Response(renderSitemap(nowMs,passing,lastmod),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":"public, max-age=0, s-maxage=21600, stale-while-revalidate=3600"}});
+    }
+    return new Response(renderSitemap(nowMs,passing,lastmod),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":sitemapCacheControl(passing.size),"X-Encore-Seo-Gate":`passing=${passing.size}`}});
   }
   const slug=url.searchParams.get("slug");
   if(seo==="artist-share"||seo==="venue-share"){
     const citySlug=url.searchParams.get("city");
     const city=CITIES[citySlug];
     if(!city||!slug) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=3600"});
-    const data=await cityEvents(env,city,request);
+    const data=await cityEvents(env,city,request,waitUntil);
     const page=data&&renderSharePage({kind:seo==="artist-share"?"artist":"venue",citySlug,slug,
       events:data.events,env,refreshedAtMs:data.refreshedAtMs,stale:data.stale,partial:data.partial});
     if(!page) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=600",extra:noindexIf(false)});
-    return htmlRes(page.html,{cache:"public, max-age=0, s-maxage=900, stale-while-revalidate=3600",extra:noindexIf(false)});
+    return htmlRes(page.html,{cache:seoCacheControl({indexable:false}),extra:noindexIf(false)});
   }
   if(seo==="venue"&&!Object.hasOwn(VENUES,slug||"")) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=3600"});
   const city=seo==="venue"?CITIES[VENUES[slug].citySlug]:cityForRoute(seo)||CITIES.phoenix;
-  const cityData=await cityEvents(env,city,request); const degraded=!cityData;
+  const cityData=await cityEvents(env,city,request,waitUntil); const degraded=!cityData;
   const page=renderSeoPage({route:seo,slug,events:cityData?.events||[],env,degraded,
     refreshedAtMs:cityData?.refreshedAtMs??null,
     stale:Boolean(cityData?.stale),partial:Boolean(cityData?.partial)});
-  return htmlRes(page.html,{cache:String(seo).endsWith("-tonight")?"public, max-age=0, s-maxage=600, stale-while-revalidate=3600":"public, max-age=0, s-maxage=900, stale-while-revalidate=3600",extra:noindexIf(page.indexable)});
+  return htmlRes(page.html,{cache:seoCacheControl({indexable:page.indexable,tonight:String(seo).endsWith("-tonight")}),
+    extra:{...noindexIf(page.indexable),"X-Encore-Seo-Gate":gateHeader(page.gate)}});
 }
 export default adapt({
   onRequest: (ctx) => {
