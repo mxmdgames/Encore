@@ -980,9 +980,12 @@ export function createApi({ fetchImpl, lineupDeadlineMs } = {}) {
           candidates: Array.isArray(r?.candidates) ? r.candidates : [],
           events,
           degraded: Boolean(r?.degraded) || status === "down" || status === "timeout",
+          sources: Array.isArray(r?.sources) ? r.sources : [],
+          incompleteSources: Array.isArray(r?.incompleteSources) ? r.incompleteSources : [],
+          notes: Array.isArray(r?.notes) ? r.notes : [],
         };
       } catch {
-        return { status: "down", artist: null, candidates: [], events: [], degraded: true };
+        return { status: "down", artist: null, candidates: [], events: [], degraded: true, sources: [], incompleteSources: [], notes: [] };
       }
     },
 

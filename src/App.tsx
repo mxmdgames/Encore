@@ -1110,7 +1110,7 @@ export function App() {
   });
   const [visibleCount, setVisibleCount] = useState(36);
   useEffect(() => {
-    setVisibleCount(36);
+    setVisibleCount(36); setGridOffset(0); setGridDay(null);
   }, [place.label, datePreset, customStart, customEnd, maxPrice, effectiveQuery, festivalsOnly, selectedGenres]);
 
   useEffect(() => {
@@ -3465,7 +3465,7 @@ export function App() {
                     )}
                   </div>
                   <p className="mt-0.5 text-xs text-[#b3b3b3]">
-                    Every upcoming city for this artist via Songkick. Shows near {place.city} are in the list below.
+                    Every upcoming city for this artist via Songkick and JamBase. Shows near {place.city} are in the list below.
                   </p>
                   {scheduleQuery.isLoading ? (
                     <p className="mt-3 text-sm text-[#b3b3b3]" aria-live="polite">
@@ -3510,8 +3510,10 @@ export function App() {
                   ) : scheduleQuery.data?.status === "empty" ? (
                     <p className="mt-3 text-sm text-[#b3b3b3]">
                       No upcoming shows listed for {scheduleQuery.data.artist?.name ?? artistQuery} right now.
+                      {scheduleQuery.data.degraded ? " One source did not fully respond, so this may be incomplete." : ""}
                     </p>
-                  ) : scheduleQuery.data?.status === "ok" ? (
+                  ) : scheduleQuery.data?.status === "ok" ? (<>
+                    {scheduleQuery.data.degraded && <p className="mt-2 text-xs text-[#f5c518]">One source did not fully respond, so some dates may be missing.</p>}
                     <ul className="mt-2 divide-y divide-[#2a2a2a]">
                       {(scheduleQuery.data.events as ConcertEvent[]).map((e) => (
                         <li key={e.id} className="flex items-center gap-3 py-2.5">
@@ -3562,7 +3564,7 @@ export function App() {
                           </a>
                         </li>
                       ))}
-                    </ul>
+                    </ul></>
                   ) : null}
                 </section>
               )}
@@ -4217,7 +4219,7 @@ export function App() {
                         )}
                       </div>);})() : browseMode==="calendar" ? (
                       <div className="mt-2" aria-label="Concert calendar, all venues">
-                        {Object.entries(events.slice(0,visibleCount).reduce<Record<string,ConcertEvent[]>>((acc,e)=>{(acc[e.date]??=[]).push(e);return acc},{})).sort(([a],[b])=>a.localeCompare(b)).map(([date,dayEvents])=>(
+                        {Object.entries([...events].sort((a,b)=>a.date.localeCompare(b.date)||String(a.time??"").localeCompare(String(b.time??""))).reduce<Record<string,ConcertEvent[]>>((acc,e)=>{const dates=[e.date];if(e.isFestival&&e.endDate&&e.endDate>e.date&&(Date.parse(e.endDate)-Date.parse(e.date))/86400000<=14){for(let d=addDaysIso(e.date,1);d<=e.endDate;d=addDaysIso(d,1))dates.push(d)}for(const d of dates)(acc[d]??=[]).push(e);return acc},{})).sort(([a],[b])=>a.localeCompare(b)).map(([date,dayEvents])=>(
                           <section key={date} aria-label={fmtDate(date)}>
                             <h3 className="sticky top-0 z-10 -mx-1 bg-[#121212]/95 px-1 py-2 text-sm font-extrabold backdrop-blur">{fmtDate(date)} <span className="font-medium text-[#b3b3b3]">· {dayEvents.length} show{dayEvents.length===1?"":"s"}</span></h3>
                             <ul className="divide-y divide-white/10">
@@ -4559,7 +4561,7 @@ export function App() {
                   scope !== "artist" && venue ? `venue ${venue}` : null,
                 ].filter(Boolean).join(" and ");
                 setToast(
-                  `Almost there — check your email to confirm. You will get updates for ${picked} near ${updatesPrompt.city}.`,
+                  `Almost there — check your email to confirm, and check junk or spam if it is not in your inbox. You will get updates for ${picked} near ${updatesPrompt.city}.`,
                 );
               } catch {
                 setUpdatesError("That didn't save — check the email and try again.");
