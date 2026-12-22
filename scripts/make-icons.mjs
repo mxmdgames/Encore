@@ -175,9 +175,21 @@ out("icon-512.png", icon(512));
 // Maskable: keep the disc inside the central safe zone (80% diameter).
 out("icon-maskable-512.png", icon(512, 0.34));
 out("apple-touch-icon.png", icon(180));
-out("favicon-32.png", icon(32));
+const favicon32 = icon(32);
+out("favicon-32.png", favicon32);
+// favicon.ico: ICO container wrapping the 32px PNG, for clients that
+// request /favicon.ico directly instead of reading the <link> tags.
+const ico = Buffer.alloc(22);
+ico.writeUInt16LE(1, 2); // type: icon
+ico.writeUInt16LE(1, 4); // one image
+ico[6] = 32; ico[7] = 32; // width, height
+ico.writeUInt16LE(1, 10); // color planes
+ico.writeUInt16LE(32, 12); // bits per pixel
+ico.writeUInt32LE(favicon32.length, 14);
+ico.writeUInt32LE(22, 18); // offset of PNG data
+out("favicon.ico", Buffer.concat([ico, favicon32]));
 out("og-image.png", ogImage());
 console.info(
   "icons: public/icon-192.png public/icon-512.png " +
   "public/icon-maskable-512.png public/apple-touch-icon.png " +
-  "public/favicon-32.png public/og-image.png");
+  "public/favicon-32.png public/favicon.ico public/og-image.png");
