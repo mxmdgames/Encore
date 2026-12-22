@@ -37,3 +37,33 @@ had no structured feed, bot-block, or robots-disallowed calendar;
 they are outreach/submit candidates, not scraped. Mountain cluster
 (Denver/SLC/Boise/Tucson/Albuquerque/Boulder, 17 re-probed) yielded
 zero structured feeds.
+
+Batch 4 (2026-12-21 evening): 149 candidate venues probed direct-domain
+in 4 parallel clusters (Southeast/South, Midwest/Plains, West/Mountain,
+Northeast), robots checked, no social scraping. 35 verified structured
+feeds integrated and re-verified through the runtime parser (35/35,
+future events): Hi Tone (Memphis), Flicker (Athens GA), Charleston Pour
+House + Royal American (Charleston), Jack Rabbits (Jacksonville),
+Barrelhouse Ballroom (Chattanooga), Lilypad + Club Passim (Cambridge/
+Boston), Monkey House (Winooski/Burlington), One Longfellow Square
+(Portland ME), AS220 + Fete + The Met (Providence/Pawtucket), Bowstring
+Brewyard (Wilmington NC), 5 Points (Roanoke), Canal Club + Ember +
+Gallery5 (Richmond), Big Dipper (Spokane), Harlow's (Sacramento), Swan
+Dive (Las Vegas), Larimer Lounge + Lost Lake + Globe Hall + HQ (Denver,
+first Denver feeds; /events/ jsonld-detail was the unlock), Catalyst
+(Santa Cruz), Northside Tavern (Cincinnati), Thunderbird (Pittsburgh),
+Waiting Room (Omaha), Intersection + Elevation + Stache (Grand Rapids,
+shared feed, locationContains per room), Cain's Ballroom (Tulsa), Four
+Quarter Bar (North Little Rock), Kirby's Beer Store (Wichita).
+Registry now 107 venues, 96 live feeds, 11 no-feed. 18 new metros:
+memphis, athens, charleston, jacksonville, chattanooga, burlington,
+portlandme, wilmingtonnc, roanoke, spokane, sacramento, santacruz,
+cincinnati, omaha, grandrapids, tulsa, littlerock, wichita.
+Zero-feed cities this batch (TicketWeb/AXS/Dice/Eventbrite embeds, Wix/
+SPA, or 403 walls): Nashville, Orlando, Tampa, Miami, Knoxville,
+Lexington, Savannah, Columbia SC, Columbus, Kansas City, Madison,
+Des Moines, Boise, Missoula, San Antonio, El Paso, Flagstaff, Santa Fe,
+Albuquerque, Salt Lake City, NYC, New Haven, Harrisburg, Charlottesville.
+Those rooms are outreach/submit candidates, not scraped. A future
+RHP/TicketWeb or Webflow-JS parser type would unlock Exit/In, Music
+Farm, The Senate, Minglewood, Will's Pub, recordBar/miniBar, Vanguard.
