@@ -96,13 +96,21 @@ Anything we change, verify we do not break anything.
 ## Usage report and admin dashboard
 
 - First-party aggregate counters only, no Vercel Analytics, no
-  trackers. Daily counters in Redis (UTC day, rolls over 5 PM
-  Phoenix): browses, detail views, ticket clicks by seller and
+  trackers. Daily counters in Redis (America/Phoenix calendar
+  day, rolls over at Phoenix midnight): browses, detail views,
+  ticket clicks by seller and
   surface, saves, signups, email sent and failed, stream lanes,
   city cache hits and misses. Stream counters are resolved or
   attempted streams, never summed into a fake play count.
 - The 9 AM checker emails the daily usage report for yesterday
-  UTC to the operator address in `USAGE_REPORT_TO`.
+  Phoenix to the operator address in `USAGE_REPORT_TO`.
+- Transition (2026-12-21): counters previously used UTC buckets
+  (rolling 5 PM Phoenix). Existing date-named hashes were kept,
+  not reset, and writers switched to the Phoenix date in the same
+  keys. Earlier buckets are legacy UTC days; 2026-12-21 and
+  2026-12-22 each include some prior-evening transition counts;
+  2026-12-23 onward are pure Phoenix days. The admin payload
+  labels this per day (`basis`) with a `transitionNote`.
 - Private admin dashboard (Muse artifact `encore-admin`,
   owner-only, not shared): today at a glance, 7-day charts,
   funnel, email health, SoundCloud gauge against the 1,400 per
