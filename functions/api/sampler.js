@@ -283,13 +283,19 @@ async function resolveSampler(params, flags, limit, env, now) {
       : { open: false };
     if (breaker.open) body.scBreakerOpen = true;
     const unavailable = [];
+    // Deadline: previews are already in hand; a slow full-track leg
+    // must never hold them hostage past the function budget.
+    const byDeadline = (promise, name) => Promise.race([
+      promise,
+      new Promise((resolve) => setTimeout(() => { unavailable.push(name); resolve([]); }, 9000)),
+    ]);
     const [sc, bc] = await Promise.all([
       flags.soundcloud && !breaker.open
-        ? soundcloudAudio(params.artist, {
+        ? byDeadline(soundcloudAudio(params.artist, {
             onUpstreamError: () => { unavailable.push("SoundCloud"); recordScError(store, { nowMs }); },
-          }).catch(() => { unavailable.push("SoundCloud"); return []; })
+          }).catch(() => { unavailable.push("SoundCloud"); return []; }), "SoundCloud")
         : [],
-      flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => { unavailable.push("Bandcamp"); return []; }) : [],
+      flags.bandcamp ? byDeadline(bandcampAudio(params.artist, known).catch(() => { unavailable.push("Bandcamp"); return []; }), "Bandcamp") : [],
     ]);
     if (unavailable.length) body.sourcesUnavailable = [...new Set(unavailable)];
     // Native kill switch: drop native audioUrl, keep official embed.
