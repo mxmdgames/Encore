@@ -16,10 +16,16 @@ async function cityEvents(env,city,request,waitUntil){
   const place={city:city.name,state:city.state,lat:city.lat,lng:city.lng};
   try{
     const store=cacheStore(env); const all=[]; const missing=[]; const staleLanes=[];
-    let refreshedAtMs=null, stale=false, partial=false;
+    // Lane accounting for the SEO gate: one stale/missing lane
+    // must not hide a whole city, so the gate needs counts, not
+    // just booleans. refreshedAtMs stays the OLDEST lane (honest
+    // banner); freshRefreshedAtMs is the oldest FRESH lane.
+    let refreshedAtMs=null, freshRefreshedAtMs=null, stale=false, partial=false;
+    let laneTotal=0; const downLanes=new Set();
     const noteFreshness=(ms,isStale)=>{
       if(Number.isFinite(ms)) refreshedAtMs=refreshedAtMs==null?ms:Math.min(refreshedAtMs,ms);
       if(isStale) stale=true;
+      else if(Number.isFinite(ms)) freshRefreshedAtMs=freshRefreshedAtMs==null?ms:Math.min(freshRefreshedAtMs,ms);
     };
     if(store){
       await Promise.all(SEO_SOURCES.map(async source=>{
@@ -27,6 +33,7 @@ async function cityEvents(env,city,request,waitUntil){
         if(canon.error||canon.unknownSource) return;
         const hit=await readCityCache(store,canon.key,{}).catch(()=>null);
         if(hit?.body?.events){
+          laneTotal++;
           all.push(...refilterBody(hit.body,{nowMs:Date.now()}).events);
           const fetchedMs=Date.parse(hit.body.fetchedAt??"");
           const isStale=hit.entry?!freshnessOf(hit.entry,Date.now()).fresh:false;
@@ -54,17 +61,24 @@ async function cityEvents(env,city,request,waitUntil){
     if(missing.length){
       const origin=new URL(request.url).origin;
       await Promise.all(missing.map(async source=>{
+        laneTotal++;
         try{
           const qs=new URLSearchParams(place).toString();
           const res=await sourceGet({request:new Request(`${origin}/api/source/${source}?${qs}`,{headers:request.headers}),params:{name:source},env,waitUntil});
           const body=await res.json().catch(()=>null);
           if(body?.events?.length) all.push(...body.events);
-          if(!body||body.status==="down"||body.status==="timeout"||body.degraded) partial=true;
-          noteFreshness(Date.parse(body?.fetchedAt??""),Boolean(body?.stale));
-        }catch{ partial=true; /* lane down: other lanes still render, labeled partial */ }
+          if(!body||body.status==="down"||body.status==="timeout"||body.degraded){ partial=true; downLanes.add(source); }
+          else if(body.stale&&!staleLanes.includes(source)) staleLanes.push(source);
+          if(!downLanes.has(source)){
+            const fetchedMs=Date.parse(body?.fetchedAt??"");
+            noteFreshness(Number.isFinite(fetchedMs)?fetchedMs:Date.now(),Boolean(body?.stale));
+          }
+        }catch{ partial=true; downLanes.add(source); /* lane down: other lanes still render, labeled partial */ }
       }));
     }
-    return all.length?{events:all,refreshedAtMs,stale,partial}:null;
+    const lanes={total:laneTotal,stale:staleLanes.length,missing:downLanes.size,
+      fresh:Math.max(0,laneTotal-staleLanes.length-downLanes.size)};
+    return all.length?{events:all,refreshedAtMs,freshRefreshedAtMs,stale,partial,lanes}:null;
   }catch{ return null; }
 }
 const htmlRes=(body,{status=200,cache="public, max-age=0, s-maxage=900, stale-while-revalidate=3600",extra={}}={})=>new Response(body,{status,headers:{"Content-Type":"text/html; charset=utf-8","Cache-Control":cache,"X-Content-Type-Options":"nosniff","Referrer-Policy":"strict-origin-when-cross-origin",...extra}});
@@ -86,13 +100,13 @@ async function handleSeo({request,env,waitUntil}){
       if(!data) continue;
       for(const route of [city.slug,`${city.slug}-tonight`,`${city.slug}-weekend`]){
         const r=renderSeoPage({route,events:data.events,env,nowMs,
-          refreshedAtMs:data.refreshedAtMs,stale:data.stale,partial:data.partial});
+          refreshedAtMs:data.refreshedAtMs,freshRefreshedAtMs:data.freshRefreshedAtMs,stale:data.stale,partial:data.partial,lanes:data.lanes});
         if(r.indexable){ passing.add(new URL(r.canonical).pathname);
           if(Number.isFinite(data.refreshedAtMs)) lastmod[new URL(r.canonical).pathname]=cityToday(city.tz,data.refreshedAtMs); }
       }
       for(const [slug,v] of Object.entries(VENUES).filter(([,v])=>v.citySlug===city.slug)){
         const r=renderSeoPage({route:"venue",slug,events:data.events,env,nowMs,
-          refreshedAtMs:data.refreshedAtMs,stale:data.stale,partial:data.partial});
+          refreshedAtMs:data.refreshedAtMs,freshRefreshedAtMs:data.freshRefreshedAtMs,stale:data.stale,partial:data.partial,lanes:data.lanes});
         if(r.indexable){ passing.add(`/venue/${slug}`);
           if(Number.isFinite(data.refreshedAtMs)) lastmod[`/venue/${slug}`]=cityToday(city.tz,data.refreshedAtMs); }
       }
@@ -106,7 +120,7 @@ async function handleSeo({request,env,waitUntil}){
     if(!city||!slug) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=3600"});
     const data=await cityEvents(env,city,request,waitUntil);
     const page=data&&renderSharePage({kind:seo==="artist-share"?"artist":"venue",citySlug,slug,
-      events:data.events,env,refreshedAtMs:data.refreshedAtMs,stale:data.stale,partial:data.partial});
+      events:data.events,env,refreshedAtMs:data.refreshedAtMs,freshRefreshedAtMs:data.freshRefreshedAtMs,stale:data.stale,partial:data.partial,lanes:data.lanes});
     if(!page) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=600",extra:noindexIf(false)});
     return htmlRes(page.html,{cache:seoCacheControl({indexable:false}),extra:noindexIf(false)});
   }
@@ -114,8 +128,8 @@ async function handleSeo({request,env,waitUntil}){
   const city=seo==="venue"?CITIES[VENUES[slug].citySlug]:cityForRoute(seo)||CITIES.phoenix;
   const cityData=await cityEvents(env,city,request,waitUntil); const degraded=!cityData;
   const page=renderSeoPage({route:seo,slug,events:cityData?.events||[],env,degraded,
-    refreshedAtMs:cityData?.refreshedAtMs??null,
-    stale:Boolean(cityData?.stale),partial:Boolean(cityData?.partial)});
+    refreshedAtMs:cityData?.refreshedAtMs??null,freshRefreshedAtMs:cityData?.freshRefreshedAtMs??null,
+    stale:Boolean(cityData?.stale),partial:Boolean(cityData?.partial),lanes:cityData?.lanes??null});
   return htmlRes(page.html,{cache:seoCacheControl({indexable:page.indexable,tonight:String(seo).endsWith("-tonight")}),
     extra:{...noindexIf(page.indexable),"X-Encore-Seo-Gate":gateHeader(page.gate)}});
 }
