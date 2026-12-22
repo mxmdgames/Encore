@@ -287,7 +287,7 @@ async function resolveSampler(params, flags, limit, env, now) {
     // must never hold them hostage past the function budget.
     const byDeadline = (promise, name) => Promise.race([
       promise,
-      new Promise((resolve) => setTimeout(() => { unavailable.push(name); resolve([]); }, 9000)),
+      new Promise((resolve) => setTimeout(() => { unavailable.push(name); resolve([]); }, 6000)),
     ]);
     const [sc, bc] = await Promise.all([
       flags.soundcloud && !breaker.open
@@ -335,7 +335,7 @@ async function resolveSampler(params, flags, limit, env, now) {
     // per full track (exact artist + exact title, parallel, cached
     // with the day-TTL body). Still no match = duration stays null
     // and the client simply runs no end timer for that track.
-    if (flags.itunes) {
+    if (flags.itunes && Date.now() - nowMs < 8000) {
       await Promise.all(
         [...sc, ...bc]
           .filter((t) => !t.durationSec)
