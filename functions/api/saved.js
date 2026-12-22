@@ -10,6 +10,7 @@ import {
 import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue, sendWelcomeUpdate } from "../../lib/updates-check.js";
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
+import { validSourceBucket } from "../../lib/source-bucket.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
   storeSubmission, validateClaim, validateSubmission,
@@ -223,8 +224,13 @@ export async function onRequestPost({ request, env, fetchImpl }) {
     if (!sameSite(request)) return apiError(403, "forbidden", "Cross-site refused");
     const body = await request.json().catch(() => ({}));
     const k = ["browses","detail_views","saves","unsaves"].includes(body?.k) ? body.k : null;
-    if (k && store && request.headers.get("dnt") !== "1")
-      await countStats(store, { [k]: 1 }, { fetchImpl });
+    // Source bucket enum only (Weekly Intent attribution); the raw
+    // referrer/URL never reaches the server. DNT/GPC not counted.
+    const s = validSourceBucket(body?.s);
+    if (k && store && request.headers.get("dnt") !== "1" &&
+        request.headers.get("sec-gpc") !== "1")
+      await countStats(store,
+        s ? { [k]: 1, [`${k}_src_${s}`]: 1 } : { [k]: 1 }, { fetchImpl });
     return json({ ok: true });
   }
   if (action === "admin-review") {
@@ -348,7 +354,11 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         `subscribe:email:${emailHash.slice(0, 32)}`,
         { limit: 5, windowSec: 3600 }, fetchImpl);
       if (!emailGate.allowed) return rateLimited(emailGate.retryAfterSec);
-      await subscribe(store, valid, fetchImpl); await countStats(store,{signups_submitted:1},{fetchImpl}).catch(()=>{});
+      await subscribe(store, valid, fetchImpl);
+      const signupBucket = validSourceBucket(body?.s);
+      await countStats(store, signupBucket
+        ? { signups_submitted: 1, [`signups_submitted_src_${signupBucket}`]: 1 }
+        : { signups_submitted: 1 }, { fetchImpl }).catch(() => {});
       // Confirmation goes out immediately (UI says "check your
       // email"); cadence-gated inside, daily checker is the
       // retry path. Failure never changes the constant response.
@@ -415,6 +425,10 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         return json({ ok: true, confirmed });
       }
       const { removed } = await unsubscribe(store, token, fetchImpl);
+      // Aggregate unsubscribe counter (was uncounted): only a real
+      // removal counts, never a bad/already-used token.
+      if (removed)
+        await countStats(store, { unsubscribes: 1 }, { fetchImpl }).catch(() => {});
       if (wantsHtml) {
         return htmlPage(
           `<p>${removed ? "You're unsubscribed. No more Encore emails." : "That link didn't match a subscription — you may already be unsubscribed."}</p>`,

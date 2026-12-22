@@ -1,3 +1,4 @@
+/out/:seller/:surface /api/not-found?out_seller=:seller&out_surface=:surface 200
 /privacy /privacy.html 200
 /terms /terms.html 200
 /disclosure /disclosure.html 200
@@ -11,6 +12,20 @@
 /denver /api/not-found?seo=denver 200
 /denver/tonight /api/not-found?seo=denver-tonight 200
 /denver/this-weekend /api/not-found?seo=denver-weekend 200
+/tucson /api/not-found?seo=tucson 200
+/tucson/tonight /api/not-found?seo=tucson-tonight 200
+/tucson/this-weekend /api/not-found?seo=tucson-weekend 200
+/cincinnati /api/not-found?seo=cincinnati 200
+/cincinnati/tonight /api/not-found?seo=cincinnati-tonight 200
+/cincinnati/this-weekend /api/not-found?seo=cincinnati-weekend 200
+/colorado-springs /api/not-found?seo=colorado-springs 200
+/colorado-springs/tonight /api/not-found?seo=colorado-springs-tonight 200
+/colorado-springs/this-weekend /api/not-found?seo=colorado-springs-weekend 200
+/albuquerque /api/not-found?seo=albuquerque 200
+/albuquerque/tonight /api/not-found?seo=albuquerque-tonight 200
+/albuquerque/this-weekend /api/not-found?seo=albuquerque-weekend 200
+/artist/:city/:slug /api/not-found?seo=artist-share&city=:city&slug=:slug 200
+/venue/:city/:slug /api/not-found?seo=venue-share&city=:city&slug=:slug 200
 /venue/:slug /api/not-found?seo=venue&slug=:slug 200
 /robots.txt /api/not-found?seo=robots 200
 /sitemap.xml /api/not-found?seo=sitemap 200

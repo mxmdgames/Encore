@@ -24,6 +24,25 @@ function encoreBuildMeta() {
 export default defineConfig({
   plugins: [react(), tailwindcss(), encoreBuildMeta()],
   // sourcemap off in prod: avoids leaking source paths
-  build: { outDir: 'dist', sourcemap: false },
+  build: {
+    outDir: 'dist', sourcemap: false,
+    // Vendor split: react/query/icons change rarely, so their
+    // hashed chunks stay immutable-cached across app deploys
+    // (repeat visits re-download only the app chunk) and download
+    // in parallel on first load. Playback code stays in the app
+    // chunk: no lazy boundary anywhere near the player chain.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (/node_modules\/(react|react-dom|scheduler)\//.test(id))
+            return 'vendor-react';
+          if (id.includes('node_modules/@tanstack/')) return 'vendor-query';
+          if (id.includes('node_modules/lucide-react/')) return 'vendor-icons';
+          return 'vendor';
+        },
+      },
+    },
+  },
   server: { port: 5173 },
 });

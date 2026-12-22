@@ -33,4 +33,11 @@ export const AFFILIATE_CONFIG = {
 };
 
 const SLUGS={"StubHub":"stubhub","Vivid Seats":"vivid-seats","Ticketmaster":"ticketmaster","SeatGeek":"seatgeek","Eventbrite":"eventbrite","Dice":"dice","Songkick":"songkick","TicketWeb":"ticketweb","JamBase":"jambase"};
-export const outHref=(url,seller,surface)=>`/out/${SLUGS[seller]??"other"}/${surface}?u=${encodeURIComponent(url)}`;
+// Source bucket enum (encore-count.js session value) rides the
+// click counter for Weekly Intent attribution; enum only, the
+// server re-validates it. Absent/invalid -> no param.
+const SRC_BUCKETS=new Set(["organic","youtube","share","email","direct","venue"]);
+export const outHref=(url,seller,surface)=>{
+  let s="";try{const v=sessionStorage.getItem("encore-source-bucket");if(SRC_BUCKETS.has(v))s=`&s=${v}`;}catch{}
+  return `/out/${SLUGS[seller]??"other"}/${surface}?u=${encodeURIComponent(url)}${s}`;
+};

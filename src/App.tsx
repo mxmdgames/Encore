@@ -41,7 +41,8 @@ import { ENCORE_BUILD } from "./build-id.generated";
 import { isPlaceholderVenue, mapsLinks } from "./encore-maps";
 import { marketplaceTicketSearch } from "./encore-marketplace.js";
 import { affiliateHref, anyAffiliate, AFFILIATE_CONFIG, PAID_LINK_DISCLOSURE, outHref } from "./encore-affiliate.js";
-import { countEvent } from "./encore-count.js";
+import { countEvent, sourceBucket } from "./encore-count.js";
+import { imageSrcSet } from "./encore-image.js";
 import { fmtAsOf } from "./encore-asof.js";
 import {
   distanceBadge, radiusClause, radiusCountLine, radiusSentence,
@@ -2515,6 +2516,29 @@ export function App() {
     })();
   }
 
+  // One share path for night + playlist links: native share
+  // sheet, else clipboard, else an honest manual-copy toast.
+  // Shared URLs stay clean — no utm or tracking params.
+  async function shareLink(opts: {
+    title: string; text: string; url: string; copiedToast: string;
+  }) {
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: opts.title, text: opts.text, url: opts.url });
+        return;
+      }
+      throw new Error("no share sheet");
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      try {
+        await navigator.clipboard.writeText(opts.url);
+        setToast(opts.copiedToast);
+      } catch {
+        setToast(`Couldn't copy automatically — copy this link: ${opts.url}`);
+      }
+    }
+  }
+
   // Shareable night link: encodes only the view (city/date/genre/
   // price/festivals + play intent). No identifiers, nothing stored.
   async function shareNight() {
@@ -2537,21 +2561,8 @@ export function App() {
     });
     const url = `${window.location.origin}${path}`;
     const text = `${mixHeadline.title} — hear who's playing: ${mixHeadline.sub}`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: mixHeadline.title, text, url });
-        return;
-      }
-      throw new Error("no share sheet");
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      try {
-        await navigator.clipboard.writeText(url);
-        setToast("Night link copied — send it to anyone.");
-      } catch {
-        setToast(url);
-      }
-    }
+    await shareLink({ title: mixHeadline.title, text, url,
+      copiedToast: "Night link copied — send it to anyone." });
   }
 
   // Share one show's playlist: link reopens this event (matched by
@@ -2574,21 +2585,8 @@ export function App() {
     const url = `${window.location.origin}${path}`;
     const title = `${event.name} — Lineup Mix`;
     const text = `Hear the ${event.name} lineup before you go:`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title, text, url });
-        return;
-      }
-      throw new Error("no share sheet");
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      try {
-        await navigator.clipboard.writeText(url);
-        setToast("Playlist link copied — send it to anyone.");
-      } catch {
-        setToast(url);
-      }
-    }
+    await shareLink({ title, text, url,
+      copiedToast: "Playlist link copied — send it to anyone." });
   }
 
   function togglePlayPause() {
@@ -3167,7 +3165,7 @@ export function App() {
                 <span className="min-w-0 flex-1">
                   <span className="block font-extrabold">Get email alerts</span>
                   <span className="block text-sm text-[#b3b3b3]">
-                    Heart a show and we will ask, or sign up here for any artist or venue.
+                    Free alerts for any artist or venue: current dates right away, new-date alerts, and a weekly reminder. No spam, unsubscribe anytime.
                   </span>
                 </span>
                 <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
@@ -3921,6 +3919,15 @@ export function App() {
                 ) : rawEvents.length === 0 && !emptyCopy &&
                   (disclosure.hasBanner || disclosure.footnotes.length > 0) ? (
                   <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    <img
+                      src="/mascot-shrug.png"
+                      width={128}
+                      height={128}
+                      loading="lazy"
+                      decoding="async"
+                      alt="Encore mascot, a chibi girl in green headphones, shrugging"
+                      className="mx-auto mb-3 h-32 w-32 rounded-2xl"
+                    />
                     {/* SF-02c (§5.3): exact heading/body in a polite
                         status region (key re-inserts on failed retry);
                         buttons stay outside it. Non-unreachable mixes
@@ -3980,6 +3987,15 @@ export function App() {
                   </div>
                 ) : events.length === 0 ? (
                   <div className="rounded-lg bg-[#1f1f1f] p-6 text-center">
+                    <img
+                      src="/mascot-shrug.png"
+                      width={128}
+                      height={128}
+                      loading="lazy"
+                      decoding="async"
+                      alt="Encore mascot, a chibi girl in green headphones, shrugging"
+                      className="mx-auto mb-3 h-32 w-32 rounded-2xl"
+                    />
                     {/* Tier-1 honest copy (§6.2): claim only the search
                         that happened — never non-existence. */}
                     <p className="font-bold">
@@ -4244,13 +4260,14 @@ export function App() {
                     <div
                       className={`mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 ${loading.dimGrid ? "opacity-60" : ""}`}
                     >
-                      {events.slice(0, visibleCount).map((e) => (
+                      {events.slice(0, visibleCount).map((e, i) => (
                         <EventCard
                           key={e.id}
                           event={e}
                           imageMap={imageMap}
                           genre={anyProviderOn(providersSeen) ? genreMap[e.artist] : undefined} artwork={anyProviderOn(providersSeen) ? metaArtMap[e.artist] : undefined} providers={providersSeen}
                           anchorLabel={place.label}
+                          priority={i < 4}
                           venueMatch={
                             queryApplied &&
                             artistMatchTier(e, effectiveQuery) === 2
@@ -4288,16 +4305,28 @@ export function App() {
               <section aria-label="Email alerts signup" className="mt-10">
                 <button
                   type="button"
-                  onClick={() => openEmailSignup({ generic: true })}
+                  onClick={() =>
+                    openEmailSignup({
+                      generic: true,
+                      artist: savedEvents[0]?.artist,
+                      venue:
+                        savedEvents[0]?.venue &&
+                        !isPlaceholderVenue(savedEvents[0].venue)
+                          ? savedEvents[0].venue.trim()
+                          : null,
+                    })
+                  }
                   className="flex w-full items-center gap-3 rounded-xl bg-[#1db954]/15 px-4 py-3 text-left ring-1 ring-[#1db954]/50 transition hover:bg-[#1db954]/25"
                 >
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#1db954] text-black">
                     <Mail size={20} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-extrabold">Never miss a show</span>
+                    <span className="block font-extrabold">Never miss a show near {place.city}</span>
                     <span className="block text-sm text-[#b3b3b3]">
-                      Get email alerts when your artists or venues announce near {place.city}.
+                      Free email alerts for artists and venues you heart: current
+                      dates right away, new-date alerts, and a weekly reminder.
+                      One confirmation email first — no spam, unsubscribe anytime.
                     </span>
                   </span>
                   <span className="shrink-0 rounded-full bg-[#1db954] px-4 py-2 text-sm font-bold text-black">
@@ -4307,6 +4336,20 @@ export function App() {
               </section>
 
               <footer className="mt-10 border-t border-[#2a2a2a] pt-4 pb-2 text-xs leading-relaxed text-[#8a8a8a]">
+                <p className="mb-2 flex items-center gap-3">
+                  <img
+                    src="/mascot-badge.png"
+                    width={48}
+                    height={48}
+                    loading="lazy"
+                    decoding="async"
+                    alt="Encore mascot, a chibi girl in green headphones, pressing a glowing green play button"
+                    className="h-12 w-12 rounded-full"
+                  />
+                  <span className="text-sm font-bold text-white">
+                    Music by the people for the people
+                  </span>
+                </p>
                 {isMobile && !provisionalCount && events.length > 0 && (
                   <p className="mb-1">
                     {loading.countText ?? countLine}
@@ -4544,15 +4587,27 @@ export function App() {
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
-                    email: updatesEmail,
+                    email: updatesEmail.trim(),
                     scope,
                     artist: artist || null,
                     venue,
                     city: updatesPrompt.city,
                     state: updatesPrompt.state,
+                    s: sourceBucket(),
                   }),
                 });
-                if (!res.ok) throw new Error(String(res.status));
+                if (!res.ok) {
+                  setUpdatesError(
+                    res.status === 400
+                      ? "That email address doesn't look right — check it and try again."
+                      : res.status === 429
+                        ? "Too many signups just now — wait a bit and try again."
+                        : res.status === 503
+                          ? "Email alerts aren't available right now — try again later."
+                          : "That didn't save on our end — try again in a moment.",
+                  );
+                  return;
+                }
                 recordSignup(artist, venue, scope);
                 setEmailAlertsOn(true);
                 setUpdatesPrompt(null);
@@ -4564,7 +4619,7 @@ export function App() {
                   `Almost there — check your email to confirm, and check junk or spam if it is not in your inbox. You will get updates for ${picked} near ${updatesPrompt.city}.`,
                 );
               } catch {
-                setUpdatesError("That didn't save — check the email and try again.");
+                setUpdatesError("Couldn't reach Encore — check your connection and try again.");
               } finally {
                 setUpdatesBusy(false);
               }
@@ -4612,17 +4667,22 @@ export function App() {
                 )}
               </>
             )}
-            <input
+            <label className="block">
+              <span className="mb-1 block px-2 text-sm font-bold">Email</span>
+              <input
               type="email"
               required
               autoComplete="email"
               inputMode="email"
               placeholder="you@email.com"
               aria-label="Email for updates"
+              aria-invalid={Boolean(updatesError)}
+              aria-describedby={updatesError ? "updates-signup-error" : undefined}
               value={updatesEmail}
               onChange={(e) => setUpdatesEmail(e.target.value)}
               className="min-h-11 w-full rounded-full bg-white/10 px-4 py-2.5 text-base text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2"
-            />
+              />
+            </label>
             <button
               type="submit"
               disabled={updatesBusy}
@@ -4632,7 +4692,7 @@ export function App() {
             </button>
           </form>
           {updatesError && (
-            <p className="mt-1.5 text-sm text-[#f15e6c]" aria-live="polite">
+            <p id="updates-signup-error" role="alert" className="mt-1.5 text-sm text-[#f15e6c]">
               {updatesError}
             </p>
           )}
@@ -4773,7 +4833,12 @@ export function App() {
               {currentTrack.artwork && !dockArtBroken ? (
                 <img
                   src={currentTrack.artwork}
+                  srcSet={imageSrcSet(currentTrack.artwork, [48, 96, 144]) ?? undefined}
+                  sizes="48px"
+                  width={48}
+                  height={48}
                   alt=""
+                  decoding="async"
                   className="h-12 w-12 shrink-0 rounded object-cover"
                   onError={() => setDockArtBroken(true)}
                 />
@@ -5074,11 +5139,15 @@ function Cover({
   imageMap,
   size,
   fallback,
+  priority = false,
 }: {
   event: ConcertEvent;
   imageMap: Record<string, string>;
   size?: number;
   fallback?: string;
+  // Above-the-fold covers (first grid row, detail hero) load
+  // eagerly at high priority; everything else stays lazy.
+  priority?: boolean;
 }) {
   const candidates = (
     event.isFestival
@@ -5095,8 +5164,14 @@ function Cover({
     return (
       <img
         src={src}
+        srcSet={imageSrcSet(src, size ? [size, size * 2, size * 3] : [240, 360, 480, 720]) ?? undefined}
+        sizes={size ? `${size}px` : "(min-width: 1280px) 240px, (min-width: 640px) 33vw, 50vw"}
+        width={size ?? 480}
+        height={size ?? 480}
         alt=""
-        loading="lazy"
+        loading={priority ? "eager" : "lazy"}
+        fetchPriority={priority ? "high" : undefined}
+        decoding="async"
         style={style}
         className={`${size ? "shrink-0 rounded" : "aspect-square w-full rounded-md"} object-cover shadow-lg`}
         onError={() => setFailed((f) => f + 1)}
@@ -5131,8 +5206,13 @@ function ArtistAvatar({ artist, imageMap }: { artist: string; imageMap: Record<s
     return (
       <img
         src={src}
+        srcSet={imageSrcSet(src, [32, 64, 96]) ?? undefined}
+        sizes="32px"
+        width={32}
+        height={32}
         alt=""
         loading="lazy"
+        decoding="async"
         className="h-8 w-8 shrink-0 rounded-full object-cover"
         onError={() => setBroken(true)}
         onLoad={(e) => {
@@ -5165,7 +5245,9 @@ function EventCard({
   onToggleSaved,
   venueMatch = false,
   anchorLabel,
+  priority = false,
 }: {
+  priority?: boolean;
   event: ConcertEvent;
   venueMatch?: boolean;
   anchorLabel?: string;
@@ -5195,7 +5277,7 @@ function EventCard({
           aria-label={`Open ${event.name} at ${venueLabel(event)} on ${fmtDate(event.date)}`}
           className="block w-full text-left"
         >
-          <Cover event={event} imageMap={imageMap} fallback={artwork} />
+          <Cover event={event} imageMap={imageMap} fallback={artwork} priority={priority} />
         </button>
         {showPlayFab && (
         <button
@@ -5346,8 +5428,13 @@ function TrackRow({
           {track.artwork && !broken ? (
             <img
               src={track.artwork}
+              srcSet={imageSrcSet(track.artwork, [44, 88, 132]) ?? undefined}
+              sizes="44px"
+              width={44}
+              height={44}
               alt=""
               loading="lazy"
+              decoding="async"
               className="h-11 w-11 shrink-0 rounded object-cover"
               onError={() => setBroken(true)}
             />
@@ -5931,7 +6018,7 @@ function EventDetail({
             keeps the large hero. */}
         <div className="mt-3 flex flex-row items-start gap-4 sm:mt-4 sm:items-end sm:gap-5">
           <div className="w-24 shrink-0 sm:w-52">
-            <Cover event={event} imageMap={allImages} />
+            <Cover event={event} imageMap={allImages} priority />
           </div>
           <div className="min-w-0">
             <p className="text-xs font-bold tracking-wide uppercase">
@@ -6471,8 +6558,13 @@ function EventDetail({
                 {a.artwork ? (
                   <img
                     src={a.artwork}
+                    srcSet={imageSrcSet(a.artwork, [128, 256, 384]) ?? undefined}
+                    sizes="128px"
+                    width={128}
+                    height={128}
                     alt={`${a.title} album artwork`}
                     loading="lazy"
+                    decoding="async"
                     className="aspect-square w-full rounded-md object-cover"
                   />
                 ) : (
@@ -6576,8 +6668,13 @@ function VlogCard({ video }: { video: VideoItem }) {
         {thumb ? (
           <img
             src={thumb}
+            srcSet={imageSrcSet(thumb) ?? undefined}
+            sizes="(min-width: 640px) 50vw, 100vw"
+            width={640}
+            height={360}
             alt={`Video thumbnail: ${video.title}`}
             loading="lazy"
+            decoding="async"
             className="aspect-video w-full object-cover"
             onError={() => setFailed((f) => f + 1)}
           />

@@ -6,6 +6,7 @@
 // favicon-32, and the 1200x630 Open Graph / Twitter card (og-image.png).
 import { deflateSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
+import { MASCOT_PNGS } from "./mascot-data.mjs";
 
 const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -189,7 +190,10 @@ ico.writeUInt32LE(favicon32.length, 14);
 ico.writeUInt32LE(22, 18); // offset of PNG data
 out("favicon.ico", Buffer.concat([ico, favicon32]));
 out("og-image.png", ogImage());
+for (const [name, b64] of Object.entries(MASCOT_PNGS))
+  out(name, Buffer.from(b64, "base64"));
 console.info(
   "icons: public/icon-192.png public/icon-512.png " +
   "public/icon-maskable-512.png public/apple-touch-icon.png " +
-  "public/favicon-32.png public/favicon.ico public/og-image.png");
+  "public/favicon-32.png public/favicon.ico public/og-image.png " +
+  Object.keys(MASCOT_PNGS).map((n) => `public/${n}`).join(" "));

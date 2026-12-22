@@ -71,6 +71,62 @@
       "destination": "/api/not-found?seo=denver-weekend"
     },
     {
+      "source": "/tucson",
+      "destination": "/api/not-found?seo=tucson"
+    },
+    {
+      "source": "/tucson/tonight",
+      "destination": "/api/not-found?seo=tucson-tonight"
+    },
+    {
+      "source": "/tucson/this-weekend",
+      "destination": "/api/not-found?seo=tucson-weekend"
+    },
+    {
+      "source": "/cincinnati",
+      "destination": "/api/not-found?seo=cincinnati"
+    },
+    {
+      "source": "/cincinnati/tonight",
+      "destination": "/api/not-found?seo=cincinnati-tonight"
+    },
+    {
+      "source": "/cincinnati/this-weekend",
+      "destination": "/api/not-found?seo=cincinnati-weekend"
+    },
+    {
+      "source": "/colorado-springs",
+      "destination": "/api/not-found?seo=colorado-springs"
+    },
+    {
+      "source": "/colorado-springs/tonight",
+      "destination": "/api/not-found?seo=colorado-springs-tonight"
+    },
+    {
+      "source": "/colorado-springs/this-weekend",
+      "destination": "/api/not-found?seo=colorado-springs-weekend"
+    },
+    {
+      "source": "/albuquerque",
+      "destination": "/api/not-found?seo=albuquerque"
+    },
+    {
+      "source": "/albuquerque/tonight",
+      "destination": "/api/not-found?seo=albuquerque-tonight"
+    },
+    {
+      "source": "/albuquerque/this-weekend",
+      "destination": "/api/not-found?seo=albuquerque-weekend"
+    },
+    {
+      "source": "/artist/:city/:slug",
+      "destination": "/api/not-found?seo=artist-share&city=:city&slug=:slug"
+    },
+    {
+      "source": "/venue/:city/:slug",
+      "destination": "/api/not-found?seo=venue-share&city=:city&slug=:slug"
+    },
+    {
       "source": "/venue/:slug",
       "destination": "/api/not-found?seo=venue&slug=:slug"
     },
@@ -161,6 +217,42 @@
       ]
     },
     {
+      "source": "/mascot-heart.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/mascot-shrug.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/mascot-badge.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
+      "source": "/mascot.png",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
+    },
+    {
       "source": "/manifest.webmanifest",
       "headers": [
         {
@@ -211,6 +303,51 @@
         {
           "key": "Cache-Control",
           "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    },
+    {
+      "source": "/privacy.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/terms.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/disclosure.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/submit.html",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
+        }
+      ]
+    },
+    {
+      "source": "/submit.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
         }
       ]
     },
