@@ -123,7 +123,7 @@ async function samplerGet({ request, env, now }) {
     () => resolveSampler(params, flags, limit, env, now),
     // Breaker-open bodies are preview-first degradations: never
     // cement them in the 7-day resolution cache.
-    (b) => b.status === "down" || b.scBreakerOpen ? null
+    (b) => b.status === "down" || b.scBreakerOpen || b.sourcesUnavailable?.length ? null
       : b.tracks.length ? "positive" : "negative");
   const cache = params.fp !== flagsFingerprint(flags) || body.scBreakerOpen
     ? "no-store"
@@ -282,14 +282,16 @@ async function resolveSampler(params, flags, limit, env, now) {
       ? await scBreakerState(store, env, { nowMs })
       : { open: false };
     if (breaker.open) body.scBreakerOpen = true;
+    const unavailable = [];
     const [sc, bc] = await Promise.all([
       flags.soundcloud && !breaker.open
         ? soundcloudAudio(params.artist, {
-            onUpstreamError: () => { recordScError(store, { nowMs }); },
-          }).catch(() => [])
+            onUpstreamError: () => { unavailable.push("SoundCloud"); recordScError(store, { nowMs }); },
+          }).catch(() => { unavailable.push("SoundCloud"); return []; })
         : [],
-      flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => []) : [],
+      flags.bandcamp ? bandcampAudio(params.artist, known).catch(() => { unavailable.push("Bandcamp"); return []; }) : [],
     ]);
+    if (unavailable.length) body.sourcesUnavailable = [...new Set(unavailable)];
     // Native kill switch: drop native audioUrl, keep official embed.
     const native = nativeFlags(env);
     if (!native.soundcloud) for (const t of sc) { t.audioUrl = null; t.altAudioUrl = null; }
@@ -312,9 +314,16 @@ async function resolveSampler(params, flags, limit, env, now) {
         .filter((t) => t.durationSec > 0)
         .map((t) => [normName(t.title), t.durationSec]),
     );
+    const twinPreview = new Map(body.tracks.filter((t) => t.kind === "preview" && t.audioUrl).map((t) => [normName(t.title), t.audioUrl]));
     for (const t of [...sc, ...bc]) {
       if (!t.durationSec && twinDuration.has(normName(t.title)))
         t.durationSec = twinDuration.get(normName(t.title));
+      // Never silence: exact-title iTunes preview is the fallback
+      // if the native full stream dies at play time.
+      if (t.audioUrl && !t.altAudioUrl && twinPreview.has(normName(t.title))) {
+        t.altAudioUrl = twinPreview.get(normName(t.title));
+        t.altSource = "iTunes";
+      }
     }
     // No twin in the preview set: one targeted iTunes title lookup
     // per full track (exact artist + exact title, parallel, cached

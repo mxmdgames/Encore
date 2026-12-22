@@ -22,8 +22,9 @@ const normTitle = (title) =>
   String(title ?? "")
     .toLowerCase()
     .replace(/\((feat\.?|featuring|with)[^)]*\)/gi, "")
-    .replace(/\[[^\]]*\]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
+    // Keep qualifiers like (Live): a different recording, not a twin.
+    // Unicode letters survive so non-Latin titles never collapse to "".
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
 /** Full track that can actually autoplay in the native element. */
@@ -45,12 +46,15 @@ export function orderFullFirst(tracks) {
   const embedFull = list.filter((t) => t?.kind === "full" && !autoplayableFull(t));
   if (full.length === 0 && embedFull.length === 0) return [...list];
   const fullTitles = new Set(
-    full.map((t) => `${String(t.artist ?? "").toLowerCase()}|${normTitle(t.title)}`),
+    full.flatMap((t) => {
+      const title = normTitle(t.title);
+      return title ? [`${String(t.artist ?? "").toLowerCase()}|${title}`] : [];
+    }),
   );
   const previews = list.filter(
     (t) =>
       t?.kind !== "full" &&
-      !fullTitles.has(`${String(t.artist ?? "").toLowerCase()}|${normTitle(t.title)}`),
+      !(normTitle(t.title) && fullTitles.has(`${String(t.artist ?? "").toLowerCase()}|${normTitle(t.title)}`)),
   );
   return [...full, ...previews, ...embedFull];
 }

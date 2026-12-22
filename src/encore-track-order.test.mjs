@@ -104,3 +104,10 @@ test("sprinkle: embed-only fulls are not anchors, permutation preserved", () => 
   assert.equal(out[0].title, "Native");
   assert.deepEqual(new Set(out), new Set(input));
 });
+
+test("non-Latin and live-qualifier titles are not false twins", () => {
+  const out = orderFullFirst([
+    t("full", "桜"), t("preview", "海"), t("full", "Song (Live)"), t("preview", "Song"),
+  ]);
+  assert.equal(out.length, 4);
+});
