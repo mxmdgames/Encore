@@ -92,3 +92,13 @@
 # never fetched). =off stops the whole lane; per-venue:
 # ENCORE_VENUE_CAL_<SLUG>=off (e.g. ENCORE_VENUE_CAL_YUCCA_TAP_ROOM).
 # ENCORE_VENUE_CALENDARS=on
+
+# Venue auto-discovery (lib/venue-discovery.js): site-side learning
+# of venue calendars for thin cities, run inside the daily checker.
+# Unset = audit (probes + audit log, publishes nothing); =on serves
+# accepted discovered venues in canary cities; =off stops both;
+# invalid values fail closed to off. CITIES is the canary allowlist
+# of SEO city slugs: unset = tucson,cincinnati,louisville,
+# colorado-springs,albuquerque; explicitly empty = no cities.
+# ENCORE_VENUE_DISCOVERY=audit
+# ENCORE_VENUE_DISCOVERY_CITIES=tucson,cincinnati,louisville,colorado-springs,albuquerque

@@ -307,6 +307,8 @@ Environment variables the build checks for documentation on:
 | `ENCORE_SC_NATIVE` / `ENCORE_BC_NATIVE` | Native-playback kill switches (`off` = previews and embeds only for that source) |
 | `ENCORE_VENUE_CALENDARS` / `ENCORE_VENUE_CAL_<SLUG>` | Venue-calendar lane kill switches (`off` disables the lane or one venue) |
 | `ENCORE_VENUE_SUBMIT` | Verified-submit intake and approved publishing kill switch |
+| `ENCORE_VENUE_DISCOVERY` | Venue auto-discovery mode: unset = `audit` (probe + audit log, publishes nothing), `on` serves accepted discovered venues in canary cities, `off` stops probing and serving, invalid = `off` |
+| `ENCORE_VENUE_DISCOVERY_CITIES` | Discovery canary allowlist of SEO city slugs; unset = the five thin cities, explicitly empty = no cities |
 | `ENCORE_OUTREACH` | Venue outreach send kill switch |
 | `VITE_ENCORE_AFF_*` / `ENCORE_AFF_*` | Affiliate tracked-link templates containing `{url}`; unset = plain ticket links, no commission disclosure shown |
 

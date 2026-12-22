@@ -67,3 +67,15 @@ Albuquerque, Salt Lake City, NYC, New Haven, Harrisburg, Charlottesville.
 Those rooms are outreach/submit candidates, not scraped. A future
 RHP/TicketWeb or Webflow-JS parser type would unlock Exit/In, Music
 Farm, The Senate, Minglewood, Will's Pub, recordBar/miniBar, Vanguard.
+
+Auto-discovery (2026-12-22): registry totals above are the curated
+lane. Runtime-discovered venues live in Upstash
+(`encore:venue-discovery:*`), never in this ledger by hand; the
+admin `venueCoverage.discovery` block is their ledger (candidates,
+accepted/rejected with reasons, last run). Discovery audit entries
+mirror the batch fields above: date, city, venue, seed site, feed
+type/URL, future-event count, identity basis, verdict reason.
+See docs/WORKFLOWS.md "Venue auto-discovery" for flag, canary, and
+rollback. First audit run: pending the next daily checker after
+deploy (audit is the unset default; nothing publishes until
+`ENCORE_VENUE_DISCOVERY=on`).

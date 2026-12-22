@@ -169,6 +169,20 @@ Anything we change, verify we do not break anything.
 - No personal info in code, commits, or the site. Location is
   never stored. Saved Shows are localStorage only.
 
+## Guardrails checklist (from STARTUP-LESSONS.md)
+
+Before any public post, new lane, partnership, or monetization step,
+run the full checklist in `docs/STARTUP-LESSONS.md`. The short form:
+rights clean (public streams only, kill switch, labeled fallback),
+exact artist identity and honest freshness, no spam or cross-posting
+blasts, no single-platform dependence without an owned-email
+conversion path, no minimum guarantees or per-stream obligations,
+venue claims verified, no personal info or keys in code/commits/chat,
+quality gate cleared, success metric and kill criterion written down
+before launch, tests pass and live site verified before any public
+claim. All boxes or it does not ship. Review the early-warning
+metrics table in that document weekly against the admin dashboard.
+
 ## Venue calendars and submit-a-show
 
 - Registry is data only: `lib/venue-registry-data.js` (canonical
@@ -275,3 +289,61 @@ Anything we change, verify we do not break anything.
   outside this repo with the channel manager files.
 - YouTube is marketing only. It is never used for track playback
   in the app.
+
+## Venue auto-discovery (site-side self-expansion, 2026-12-22)
+
+The site learns venue calendars itself; no agent hand-adds feeds.
+`lib/venue-discovery.js`, run budgeted inside the existing daily
+9 AM checker (`/api/saved?updates=check`, skipped when the checker
+times out; max 5 probes / 40 fetches / 8s per run, 2 canary cities
+mined per run rotating). No new serverless function (12/12 cap).
+
+- Seeds: listing adapters retain the official venue URL upstream
+  already carries (Songkick `location.sameAs`, JamBase
+  non-ticketing offer hosts) as optional `venueUrl`. Ticketing /
+  aggregator / social / shortener / SSRF-shaped hosts reject at
+  capture. Domains are never guessed; frequent venues with no
+  seed are audit-only `needs_site` entries.
+- Mining: Songkick+JamBase pools for canary cities, grouped by
+  venue; candidates need >=2 listings and a seed, and must not
+  already have a curated registry feed.
+- Probe: robots.txt first, known calendar paths on the seed host
+  only, existing structured parsers (JSON-LD, Squarespace event
+  list, iCal, RSS, JSON-LD detail enumeration), every fetch via
+  the SSRF-guarded manual-redirect fetcher. No social scraping.
+- Verify: accept only with >=3 future titled events inside an
+  18-month horizon, identity proof (page/rows name the venue or
+  city, or a row matches a known listing), and the final host on
+  the seed's own domain. Hijacked/parked seeds and off-domain
+  redirects reject with a named reason.
+- Store: runtime rows + audit log in Upstash
+  (`encore:venue-discovery:rows|audit|last-run`). Accepted rows
+  re-validate weekly, expire after 3 consecutive failed
+  re-probes, stop serving at expiry (14 days from last success);
+  rejected candidates negative-cache 30 days. Admin surface:
+  `venueCoverage.discovery` in admin-stats (mode, canary, counts,
+  accepted/rejected venues with reasons, recent audit, last run).
+- Serve: only `ENCORE_VENUE_DISCOVERY=on`, only canary cities,
+  merged into the existing venue lane beside curated rows through
+  the hardened fetch path; existing dedupe keeps ticketed
+  sources authoritative. `ENCORE_VENUE_CALENDARS=off` and
+  per-venue `ENCORE_VENUE_CAL_DISC_<CITY>_<VENUE>=off` still win.
+- Flag: `ENCORE_VENUE_DISCOVERY` unset = `audit` (probes and
+  writes audit rows, publishes nothing; the venue lane is
+  byte-identical to off). Invalid non-empty value = `off`
+  (fail-closed). `ENCORE_VENUE_DISCOVERY_CITIES` unset = the five
+  thin cities (tucson, cincinnati, louisville, colorado-springs,
+  albuquerque); explicitly empty = no cities.
+- Rollback (instant): set `ENCORE_VENUE_DISCOVERY=off` in Vercel
+  env and redeploy. Probing and serving stop on the next
+  checker run / request; KV rows under
+  `encore:venue-discovery:*` go inert and may be deleted, no
+  migration. Caveat: venue-lane bodies already in city/CDN cache
+  that contain discovered events can serve until the fresh
+  window expires (<=6h fresh, 24h TTL), because the cache key
+  does not include the flag. Code rollback = revert the commit;
+  no schema, cron, or function-count change to undo.
+- Ship sequence: land in audit (default), review
+  `venueCoverage.discovery` precision, then flip `on` for the
+  canary, then widen cities one at a time. If audit precision is
+  not proven, stay in audit.

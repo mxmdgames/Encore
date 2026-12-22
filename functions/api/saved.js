@@ -8,11 +8,13 @@ import {
   venueSubmitOff,
 } from "../../lib/venue-verify.js";
 import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue, sendWelcomeUpdate } from "../../lib/updates-check.js";
-import { warmCityCache } from "../../lib/city-cache.js";
+import { readCityCache, warmCityCache } from "../../lib/city-cache.js";
+import { canonicalizeSourceQuery } from "../../lib/source-canonical.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { validSourceBucket } from "../../lib/source-bucket.js";
 import { isBotUserAgent } from "../../lib/out-click.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
+import { runDiscovery } from "../../lib/venue-discovery.js";
 import {
   storeSubmission, validateClaim, validateSubmission,
 } from "../../lib/submit-show.js";
@@ -139,7 +141,31 @@ export async function onRequestGet({ request, env, fetchImpl }) {
       const usage = await runUsageReport({
         store, env, subscribers: stats.subscribers,
       }).catch(() => ({ usageReport: "error" }));
-      return json({ ok: true, ...stats, cache, ...usage });
+      // Venue auto-discovery (lib/venue-discovery.js): budgeted
+      // inside this same daily run, skipped when the checker spent
+      // its time budget, never blocks the checker. Audit mode (the
+      // unset default) probes + writes audit rows and publishes
+      // nothing; serving needs ENCORE_VENUE_DISCOVERY=on.
+      const discovery = stats.timedOut
+        ? { skipped: "checker_time_budget" }
+        : await runDiscovery({
+          store, env,
+          // Mine the shared city cache (Songkick+JamBase bodies
+          // SEO/app traffic already warmed), never live lane calls
+          // inside the checker budget.
+          poolImpl: async (slug, place) => {
+            const events = [];
+            for (const source of ["songkick", "jambase"]) {
+              const canon = canonicalizeSourceQuery(source, { ...place });
+              if (canon.error || canon.unknownSource) continue;
+              const hit = await readCityCache(store, canon.key, {})
+                .catch(() => null);
+              if (hit?.body?.events) events.push(...hit.body.events);
+            }
+            return events;
+          },
+        }).catch(() => ({ skipped: "run_failed" }));
+      return json({ ok: true, ...stats, cache, ...usage, discovery });
     } catch {
       return apiError(502, "check_failed", "Check failed");
     }
