@@ -22,16 +22,28 @@ and audio are resolved at runtime, in the app, per city.
 - **Seven live event sources** merged and deduplicated at runtime:
   Songkick, JamBase, TicketWeb, Eventbrite, Dice, StubHub
   (link-only), and venue calendars, with Vivid Seats resale-price
-  enrichment. Venue calendars are a curated allowlist of local rooms
-  whose public structured calendar pages Encore reads directly
-  (robots.txt respected), because door-cover and donation shows
-  often never reach the listing sites. Yucca Tap Room (Tempe) is
-  live; known rooms without a structured calendar (The Blooze Bar,
-  Time Out Lounge, Pho Cao) are tracked in the admin coverage
-  watchlist and covered by the submit-a-show path at /submit, where
-  venues and promoters send shows for human review. Submissions are
-  never auto-published and contact info is never public. A source
-  that is down or slow is disclosed as degraded in the UI, never
+  enrichment. Venue calendars are a curated registry of local rooms
+  whose public structured calendars Encore reads directly at
+  runtime (robots.txt checked before every fetch), because
+  door-cover and donation shows often never reach the listing
+  sites. As of December 21, 2026 the registry holds 57 venues:
+  46 with live feeds verified fetching future events, 11 honest
+  no-feed rooms tracked in the admin coverage watchlist. The
+  registry is data only (name, aliases, coordinates, calendar URL,
+  feed type in `lib/venue-registry-data.js`); events are fetched,
+  parsed, and cached per metro at browse and checker time, so a
+  new show on a venue calendar appears with no deploy. Generic
+  parsers cover Squarespace event-list HTML, iCal (including
+  recurring expansion), schema.org JSON-LD, RSS with explicit
+  dates, WordPress Tribe iCal, and wlcr JSON. Venue-lane shows
+  dedupe below the ticketed lanes, and a canonical alias registry
+  keeps name variants (for example "Yucca" vs "Yucca Tap Room")
+  from splitting a venue in ingestion, subscriptions, or search.
+  Per-venue and whole-lane kill switches exist
+  (`ENCORE_VENUE_CAL_<SLUG>=off`, `ENCORE_VENUE_CALENDARS=off`).
+  Coverage ledger: `docs/VENUE-COVERAGE.md`. No
+  Facebook/Instagram/HappeningNext scraping, ever. A source that
+  is down or slow is disclosed as degraded in the UI, never
   replaced with fake data.
 - **Filters, all optional:** date (tonight, weekend, or Pick dates
   trip ranges months out), price, genre with counts, and artist.
@@ -50,8 +62,12 @@ and audio are resolved at runtime, in the app, per city.
 - **Sold-out and price verification** when you open an event, with a
   30-minute cache. Sources that cannot report availability say so
   instead of guessing.
-- **Phoenix SEO pages** for tonight, this weekend, and major venues,
-  generated from the same live data.
+- **SEO city pages** for Phoenix, Louisville, and Denver (each
+  with tonight and this-weekend variants, 9 city pages) plus
+  Phoenix venue pages, server-rendered from the same live runtime
+  data, including the venue-calendar lane. No hardcoded events;
+  code holds only routing metadata. Degraded renders are
+  `noindex` rather than thin or fake.
 
 ## Playback
 
@@ -89,6 +105,32 @@ and audio are resolved at runtime, in the app, per city.
   anti-scam-labeled Facebook Marketplace ticket-search deep links.
 - **PWA:** installable, offline shell, network-first navigation.
 
+## Verified venue submit
+
+Venues and promoters can submit shows at
+[encoreroo.com/submit](https://encoreroo.com/submit) with proof:
+official website, calendar page, ticket link, contact email.
+Nothing publishes on the submitter's word.
+
+- The site cross-checks signals that are hard to fake: the
+  submitted show actually found on the venue's own calendar (live
+  fetch, robots respected, artist and date match), contact email
+  on the venue's domain, calendar on that domain, and known
+  ticketing-domain links. Free-mail contacts, link shorteners,
+  duplicates, and "show not on their calendar" subtract points.
+- Each record is scored Verified, Strong, Review, or Weak with its
+  signals recorded, and lands in the owner-only admin review
+  queue. Only an explicit Approve publishes the show, with a
+  "Verified venue" badge. Reject drops it. Every decision is
+  audit-logged.
+- Rate limited (5 per hour per IP), honeypot, SSRF guards on
+  proof URLs, contact info server-side only, kill switch
+  `ENCORE_VENUE_SUBMIT=off`.
+- Honest limits: an approved claim marks the venue verified for
+  submitted shows but does not auto-wire its calendar into the
+  registry (that is the registry path above), and there is no
+  confirmation-email loop to the venue yet.
+
 ## Email updates
 
 No login, email signup only, double opt-in.
@@ -100,7 +142,11 @@ No login, email signup only, double opt-in.
   until you click confirm.
 - Confirming immediately sends a welcome email with the current
   upcoming dates for your favorites, or an honest note if there are
-  none yet.
+  none yet. Welcome and weekly mail group dates under explicit
+  "Artist:" and "Venue:" labels (artists first), cap each favorite
+  at 8 dates and 24 total, and say "showing 8 of N" when capped,
+  so a venue's calendar never crowds out the artist you hearted.
+  The signup UI states the exact artist or venue being followed.
 - After that: a daily checker (9 AM Phoenix) emails you when a new
   date is announced near you, plus a weekly reminder of your
   favorites. At most one email per person per run, and the weekly
@@ -129,10 +175,13 @@ No login, email signup only, double opt-in.
 
 ## Admin
 
-A private owner-only dashboard shows today-at-a-glance counters,
-7-day charts, the browses to show opens to ticket clicks to
-confirmed signups funnel, email health, the SoundCloud gauge
-against its daily cap, and cache hit rate. Subscriber emails are
+A private owner-only dashboard shows today-at-a-glance counters
+on an America/Phoenix calendar day (see the transition note in
+`docs/WORKFLOWS.md`), 7-day charts, the browses to show opens to
+ticket clicks to confirmed signups funnel, email health, the
+SoundCloud gauge against its daily cap, cache hit rate, venue
+coverage, and the verified-submit review queue (press-to-reveal,
+tier badges and signals, Approve/Reject). Subscriber emails are
 hidden by default and only appear behind an explicit
 press-to-reveal button, fetched on press, owner-only. The admin
 endpoint requires a bearer token, returns a uniform 401 without
@@ -154,6 +203,24 @@ payload is aggregate counts only.
   site, and the phone is the acceptance test: server checks passing
   is not done until playback, hearts, and navigation work on a real
   iPhone.
+
+## Distribution
+
+- **YouTube:** the Encoreroo channel
+  ([youtube.com/@encoreroo](https://www.youtube.com/@encoreroo))
+  exists with launch videos uploaded. As of December 21, 2026
+  they are not yet public; going public, custom thumbnails, and
+  pinned comments are pending a channel sign-in fix. Reaction and
+  roadmap Shorts are produced and queued behind the launch cuts.
+  Promo video is marketing only; YouTube is never used for track
+  playback in the app.
+- **Venue outreach:** a secure server-side outreach endpoint
+  (admin-token only, allowlisted recipients, max 5 sends per day,
+  opt-out, audit log, kill switch `ENCORE_OUTREACH=off`) is built
+  for contacting no-calendar venues about calendar wiring and
+  verified submit. Deployed December 21, 2026 (unauthenticated
+  requests return 401); first sends are pending batch
+  verification, so no outreach results are claimed yet.
 
 ## Money, honestly
 
@@ -190,6 +257,15 @@ yet. Search, playback, and saves will not be paywalled.
   have the JamBase artist schedule section that the live site has.
   Email behavior is shared through the live endpoint, so that part
   matches automatically.
+- **Venue coverage is a loop, not a finish line.** 57 venues /
+  46 live feeds is batch 1-2; candidate seeds for 100+ more metros
+  await per-cluster feed and robots verification. Some feeds are
+  partial (for example one iCal lists fewer shows than the venue
+  page) and detail-crawl venues cap detail pages per fetch.
+- **Pending, not live:** YouTube videos public (above), first
+  venue outreach sends and replies (above), a real new-date digest email proven end
+  to end, and tap-level iPhone verification of the newest
+  surfaces (venue lane, welcome grouping, admin queue).
 - **Inbox placement.** Sending is authenticated and proven, but a
   young domain means some mail still lands in junk until reputation
   builds. Marking it not junk helps.
@@ -199,7 +275,11 @@ yet. Search, playback, and saves will not be paywalled.
 ```sh
 npm install
 npm run dev     # Vite dev server
-npm test        # test suite (see Known limits)
+npm test        # full suite (see Known limits)
+npm run test:core  # must-stay-green suites: email, admin, calendar,
+                # artist schedule/identity, listen more, usage,
+                # rate limits, venue calendars, verified submit,
+                # venue outreach
 npm run build   # typecheck + check gates + production build
 ```
 
@@ -215,6 +295,9 @@ Environment variables the build checks for documentation on:
 | `ENCORE_RATE_LIMIT_MODE` | Rate-limit mode selection |
 | `ENCORE_RATE_LIMIT_SECRET` | Secret used to sign rate-limit tokens |
 | `ENCORE_SC_NATIVE` / `ENCORE_BC_NATIVE` | Native-playback kill switches (`off` = previews and embeds only for that source) |
+| `ENCORE_VENUE_CALENDARS` / `ENCORE_VENUE_CAL_<SLUG>` | Venue-calendar lane kill switches (`off` disables the lane or one venue) |
+| `ENCORE_VENUE_SUBMIT` | Verified-submit intake and approved publishing kill switch |
+| `ENCORE_OUTREACH` | Venue outreach send kill switch |
 | `VITE_ENCORE_AFF_*` / `ENCORE_AFF_*` | Affiliate tracked-link templates containing `{url}`; unset = plain ticket links, no commission disclosure shown |
 
 ## Contact

@@ -48,8 +48,12 @@ Anything we change, verify we do not break anything.
   it green and do not weaken checks to make it look green.
 - `npm run test:core` runs the suites that must stay green:
   email updates and checker, admin stats, calendar, artist
-  schedule and identity, listen more, usage meter, rate limits.
-  These pass. A failure here blocks shipping.
+  schedule and identity, listen more, usage meter, rate limits,
+  venue calendars, submit-a-show, venue verification, venue
+  outreach. A failure here blocks shipping. (191/191 on
+  December 21, 2026 after the verified-submit, SEO, and
+  outreach batches;
+  recount after adding suites, do not quote a stale number.)
 - There are no GitHub Actions workflows in this repo. The Vercel
   build gates plus local test runs are the CI. If Actions are
   added later, scope them to the build and `test:core`, with the
@@ -64,7 +68,12 @@ Anything we change, verify we do not break anything.
   no header pill or top banner.
 - Confirming sends an immediate welcome with current dates for the
   new favorites (or an honest no-dates note) and seeds those dates
-  so they do not re-trigger. Weekly favorites reminder every
+  so they do not re-trigger. Welcome and weekly mail group dates
+  under explicit "Artist:" / "Venue:" labels, artists first, cap
+  8 per favorite and 24 total, with honest "showing 8 of N" text;
+  new-date digests group the same way uncapped. The checker also
+  queries the venue-calendar lane, so a DIY room's new date can
+  trigger a digest. Weekly favorites reminder every
   7 days from confirmation. At most one email per person per run;
   weekly never stacks on a new-date digest.
 - Daily checker: Vercel cron `0 16 * * *` UTC, 9 AM Phoenix,
@@ -112,11 +121,16 @@ Anything we change, verify we do not break anything.
   2026-12-23 onward are pure Phoenix days. The admin payload
   labels this per day (`basis`) with a `transitionNote`.
 - Private admin dashboard (Muse artifact `encore-admin`,
-  owner-only, not shared): today at a glance, 7-day charts,
-  funnel, email health, SoundCloud gauge against the 1,400 per
-  day breaker, cache hit rate. Subscriber emails are hidden by
-  default behind a press-to-reveal button, fetched only on press,
-  cleared on Hide.
+  owner-only, not shared): today at a glance (Phoenix day, see
+  transition above), 7-day charts, funnel, email health,
+  SoundCloud gauge against the 1,400 per day breaker, cache hit
+  rate, venue coverage data, and the verified-submit review queue
+  (press-to-reveal, tier badges, signals, proof links, contact,
+  Approve/Reject with confirm, claims and audit below, Hide
+  clears, never cached). Subscriber emails are hidden by default
+  behind a press-to-reveal button, fetched only on press, cleared
+  on Hide. Test records in the queue are not public and publish
+  nothing unless approved; reject them from the dashboard.
 - Provisioning: `ENCORE_ADMIN_TOKEN` (at least 32 characters) lives
   in Vercel Production env and server-side in the artifact. It is
   never in this repo, chat, or reports, and the operator never
@@ -136,7 +150,10 @@ Anything we change, verify we do not break anything.
   when mail stops.
 - Kill switches: `ENCORE_SC_NATIVE=off` and `ENCORE_BC_NATIVE=off`
   disable native streaming per source; the JamBase artist lane
-  has its own switch. Defaults leave playback unchanged.
+  has its own switch. Venue lane: `ENCORE_VENUE_CALENDARS=off`,
+  `ENCORE_VENUE_CAL_<SLUG>=off`. Verified submit:
+  `ENCORE_VENUE_SUBMIT=off`. Venue outreach:
+  `ENCORE_OUTREACH=off`. Defaults leave behavior unchanged.
 
 ## Standing product rules that affect workflow
 
@@ -154,18 +171,107 @@ Anything we change, verify we do not break anything.
 
 ## Venue calendars and submit-a-show
 
-- Registry: `lib/venue-calendars.js` (canonical name, aliases,
-  coordinates, metro cities, feed type). Structured feeds only
-  (Squarespace event-list HTML, iCal, schema.org JSON-LD);
-  robots.txt is checked before every fetch and disallowed formats
-  are never requested. Never scrape Facebook/Instagram/HappeningNext.
+- Registry is data only: `lib/venue-registry-data.js` (canonical
+  name, aliases, coordinates, metro cities, calendar URL, feed
+  type). Adding a venue is adding a row, no new code. Events are
+  fetched, parsed, and cached at runtime per browse/checker;
+  only venues in the requested metro are fetched, bounded
+  concurrency, 10-second timeouts, edge cache, stale fallback.
+  New shows appear without a deploy.
+- As of December 21, 2026: 57 venues registered, 46 live feeds
+  verified fetching future events, 11 honest no-feed. Ledger and
+  per-batch status: `docs/VENUE-COVERAGE.md`. The discovery loop
+  is research cluster -> probe feed/robots directly -> integrate
+  data row -> live verify count -> next cluster. Candidate seeds
+  for 100+ additional metros await verification; search-provider
+  rate limits are worked around by direct feed probing, and any
+  domain needing a per-site approval is skipped and logged, never
+  allowed to stall a cluster.
+- Structured feeds only: Squarespace event-list HTML, iCal (UTC
+  to venue-local conversion, RRULE expansion, cancellations),
+  schema.org JSON-LD (listing plus bounded detail crawl), RSS
+  with explicit dates only (never pubDate), WordPress Tribe
+  iCal, wlcr JSON. Robots.txt is checked before every fetch and
+  disallowed formats are never requested. Never scrape
+  Facebook/Instagram/HappeningNext.
+- Venue-lane shows dedupe below the ticketed lanes. The canonical
+  alias registry (with same-name collision guard) applies to
+  ingestion and subscription matching, so name variants do not
+  split a venue.
 - Kill switches: `ENCORE_VENUE_CALENDARS=off` (whole lane),
   `ENCORE_VENUE_CAL_<SLUG>=off` (one venue).
 - A venue with no structured calendar stays in the registry with
-  `feed: null` (honest no-feed status in the admin watchlist);
-  its shows arrive via `/submit` (stored pending-review in Redis,
-  contact info server-side only, nothing auto-publishes).
-- Adding a venue: registry entry + feed parser coverage in
+  no feed (honest no-feed status in the admin coverage watchlist);
+  its shows arrive via verified submit (below) or outreach.
+- Adding a venue: registry row + parser coverage in
   `lib/venue-calendars.test.mjs`, then verify live browse/calendar
-  counts against the venue's own calendar and check dedupe against
-  the ticketed lanes.
+  counts against the venue's own calendar and check dedupe
+  against the ticketed lanes. Note empty-cache edge TTL can serve
+  a pre-deploy empty result for up to an hour; it self-refreshes.
+
+## Verified venue submit
+
+- `/submit` takes show plus proof (official website, calendar
+  page, ticket link, contact email). Scoring tiers: Verified
+  (show found on the venue's own calendar, or domain email plus
+  calendar on that domain), Strong (domain email or known
+  ticketing-domain link), Review/Weak (partial or no proof;
+  free-mail, shorteners, duplicates, and not-on-calendar subtract).
+  Signals are recorded per record and shown in the admin queue.
+- Nothing auto-publishes. Approve in the admin dashboard is the
+  only publish path, and approved shows carry a "Verified venue"
+  badge. Reject drops the record. Decisions are audit-logged.
+- Guards: rate limit 5/hour/IP, honeypot, SSRF guards on proof
+  URLs, contact server-side only, `ENCORE_VENUE_SUBMIT=off` stops
+  intake and approved publishing.
+- Honest gaps: an approved claim does not auto-wire a calendar
+  into the registry, and there is no confirmation-email loop to
+  the venue yet. Backend approve/reject is unit-verified; the
+  dashboard tap-through still needs the owner's iPhone pass.
+
+## SEO city pages
+
+- Phoenix, Louisville, Denver, each with `/tonight` and
+  `/this-weekend` (9 city pages), plus Phoenix venue pages.
+  Server-rendered at request time from live runtime lanes
+  including venue calendars; shared city cache first, live fan-out
+  on a cold city, honest degrade with `noindex`. Code holds only
+  routing metadata. Sitemap and robots point at the pages;
+  homepage footer and city pages cross-link. Rewrites ride an
+  existing function; no new function.
+
+## Venue outreach
+
+- Secure server-side send endpoint riding `/api/saved`
+  (`admin-outreach` action): admin token only, allowlisted ledger
+  recipients with verified public contacts (never guessed
+  addresses), server-composed copy, max 5 sends per day, opt-out
+  honored permanently, audit log, `ENCORE_OUTREACH=off` kill
+  switch. The sending key stays in Vercel env and is never
+  exposed to agents, chat, or this repo.
+- Status December 21, 2026: deployed live the same evening
+  (unauthenticated requests return a uniform 401, verified).
+  First batch sends and any replies are pending verification;
+  do not claim sent or replied until the audit log shows it. First batch
+  when live: one promoter email covering shared-operator rooms,
+  a thank-you to rooms whose calendars are already wired, then
+  no-feed venues city by city. Replies are answered
+  professionally, calendar URLs from replies get wired into the
+  registry, declines are permanent. Low volume, personalized,
+  no mass blast.
+
+## YouTube (channel exists, launch pending)
+
+- Channel: youtube.com/@encoreroo. Launch landscape and Short
+  are uploaded unlisted; reaction and roadmap Shorts are produced
+  and queued. As of December 21, 2026 nothing is public yet:
+  public flip, custom thumbnails, and pinned comments wait on a
+  channel sign-in fix. The operator granted full control of the
+  channel; no per-video approval wait once sign-in works.
+- Rules: original music and footage only, no copyrighted clips,
+  no AI mention, no personal info, no em dashes in added text,
+  tagline exact, comment prompt on every video, verify any date
+  or lineup claim the same day it renders. Cadence and queue live
+  outside this repo with the channel manager files.
+- YouTube is marketing only. It is never used for track playback
+  in the app.
