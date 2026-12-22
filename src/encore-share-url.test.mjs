@@ -43,5 +43,7 @@ test("eventSharePath artist first, venue fallback, fail-closed", () => {
   // Non-concert + out-of-window never mint (server pool would 404).
   assert.equal(eventSharePath({ date: "2026-12-23", artist: "Trivia Night", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
   assert.equal(eventSharePath({ date: "2027-06-01", artist: "Test Act", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
-  assert.equal(eventSharePath({ date: "2026-12-20", artist: "Test Act", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
+  assert.equal(eventSharePath({ date: "2026-12-19", artist: "Test Act", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
+  assert.equal(eventSharePath({date:"2026-12-21",artist:"Dom Flemons",venue:"191 Toole",city:"Tucson",state:"AZ"},{city:"Phoenix",state:"AZ"},undefined,"2026-12-22"),"/artist/tucson/dom-flemons");
+  for(const n of ["Christmas Lights","Ladies Night","Paint and Sip Night","Craft Fair","Volunteer Training"]) assert.equal(eventSharePath({date:"2026-12-23",artist:n,venue:"Rialto Theatre"},tucson,undefined,"2026-12-21"),null,n);
 });

@@ -58,10 +58,12 @@ export function seoCitySlug(place) {
 // the room is real. Placeholder venues never mint.
 // Mirrors lib/seo-pages.js NON_CONCERT (share pool strips these, so
 // a pretty URL for one would 404). Keep in sync with that list.
-const NON_CONCERT = /\b(trivia|karaoke|open mic|bingo|stand[- ]?up comedy|comedy (show|night|special)|live comedy|movie (night|screening)|film screening|watch party|dueling pianos|magic show|variety show|volunteer orientation|orientation|workshop|seminar)\b/i;
+const NON_CONCERT = /\b(trivia|karaoke|open mic|lights under|holiday (light|lights|pop[- ]?up)|pop[- ]?up bar|gingerbread|stand[- ]?up comedy|comedy (show|night|special)|paint (and|&|n) sip|sip and paint|bingo|movie (night|screening)|film screening|watch party|light display|christmas lights|craft (fair|market)|farmers market|(ladies|girls|guys) night|theme(d)? (club )?night|dueling pianos|magic show|variety show|volunteer orientation|orientation|workshop|seminar|volunteer (training|shift|meeting))\b/i;
 
 export function eventSharePath(event, place, isPlaceholderVenue, todayIso) {
-  const citySlug = seoCitySlug(place) || seoCitySlug(event);
+  // Event's own city first: saved shows can be shared while browsing
+  // another city; browse place must not mint a wrong-city 404.
+  const citySlug = seoCitySlug(event) || seoCitySlug(place);
   if (!citySlug || !event) return null;
   if (NON_CONCERT.test(`${event.artist || ""} ${event.name && event.name !== event.artist ? event.name : ""}`)) return null;
   // Server pool is today..today+60 in city tz; mint only inside
@@ -69,7 +71,10 @@ export function eventSharePath(event, place, isPlaceholderVenue, todayIso) {
   const today = todayIso || new Date().toISOString().slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(event.date || "")) return null;
   const horizon = new Date(`${today}T12:00:00Z`); horizon.setUTCDate(horizon.getUTCDate() + 59);
-  if (event.date < today || event.date > horizon.toISOString().slice(0, 10)) return null;
+  const floor = new Date(`${today}T12:00:00Z`); floor.setUTCDate(floor.getUTCDate() - 1);
+  // UTC date rolls over during US evening; tonight must still mint.
+  if (event.date < floor.toISOString().slice(0, 10) || event.date > horizon.toISOString().slice(0, 10)) return null;
+  if (Number.isNaN(Date.parse(`${event.date}T12:00:00Z`))) return null;
   const artist = String(event.artist ?? "").trim();
   if (artist && !isGenericArtistName(artist)) {
     const slug = slugifyName(artist);

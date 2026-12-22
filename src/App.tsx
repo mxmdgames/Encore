@@ -2665,8 +2665,8 @@ export function App() {
   // reopens this event with Lineup Mix autoplay intent.
   async function shareEventPlaylist(event: ConcertEvent) {
     const path = eventSharePath(event, place, isPlaceholderVenue) ?? encodeNightLink({
-      city: place.city,
-      state: place.state,
+      city: event.city || place.city,
+      state: event.state || place.state,
       when: event.date,
       festivalsOnly: Boolean(event.isFestival),
       play: "lineup",
@@ -2679,7 +2679,7 @@ export function App() {
     });
     const url = `${window.location.origin}${path}`;
     const title = `${event.name} — Lineup Mix`;
-    const text = `Hear the ${event.name} lineup before you go${event.venue && !isPlaceholderVenue(event.venue) ? ` — ${event.venue}` : ""}${place.city ? `, ${place.city}` : ""}:`;
+    const text = `Hear the ${event.name} lineup before you go${event.venue && !isPlaceholderVenue(event.venue) ? ` — ${event.venue}` : ""}${event.city || place.city ? `, ${event.city || place.city}` : ""}:`;
     await shareLink({ title, text, url,
       copiedToast: "Playlist link copied — send it to anyone." });
   }
