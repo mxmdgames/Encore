@@ -18,6 +18,9 @@ import {
   callerWindowId, chargeWindowCounter,
 } from "../../lib/rate-limit.js";
 import {
+  handleAdminOutreach, recordOutreachOptOut,
+} from "../../lib/venue-outreach.js";
+import {
   confirmSubscription, redisCmd, sha256Hex, subscribe, unsubscribe,
   updatesStore, validateSubscribe,
 } from "../../lib/updates.js";
@@ -169,6 +172,19 @@ export async function onRequestGet({ request, env, fetchImpl }) {
       ...(lastEmailAttempt ? { lastEmailAttempt } : {}),
     });
   }
+  if (action === "outreach-optout") {
+    // Signed-link confirm page; GET never mutates (scanners).
+    const id = (url.searchParams.get("id") ?? "").replace(/[^a-z0-9-]/gi, "");
+    const token = (url.searchParams.get("token") ?? "").replace(/[^a-f0-9]/gi, "");
+    return htmlPage(
+      `<h1 style="font-size:1.25rem">Stop Encore venue outreach?</h1>` +
+        `<form method="post" action="/api/saved?updates=outreach-optout">` +
+        `<input type="hidden" name="id" value="${id}">` +
+        `<input type="hidden" name="token" value="${token}">` +
+        `<button type="submit" style="background:#1db954;border:0;border-radius:999px;padding:.6rem 1.2rem;font-weight:700">Opt out</button>` +
+        `</form>`,
+    );
+  }
   if (action === "unsubscribe" || action === "confirm") {
     const token = (url.searchParams.get("token") ?? "").replace(/[^a-f0-9]/gi, "");
     // Confirm page: GET never mutates (mail scanners prefetch links).
@@ -214,6 +230,32 @@ export async function onRequestPost({ request, env, fetchImpl }) {
   if (action === "admin-review") {
     const body = await request.json().catch(() => ({}));
     return handleAdminReview({ request, env, fetchImpl, body });
+  }
+  if (action === "admin-outreach") {
+    // Allowlisted-ledger venue outreach, admin token only,
+    // server-composed copy (lib/venue-outreach.js).
+    const body = await request.json().catch(() => ({}));
+    return handleAdminOutreach({ request, env, fetchImpl, body });
+  }
+  if (action === "outreach-optout") {
+    if (!store) return unconfigured();
+    const text = await request.text().catch(() => "");
+    const params = new URLSearchParams(text);
+    let id = params.get("id") ?? "", token = params.get("token") ?? "";
+    if (!id) {
+      try { const b = JSON.parse(text); id = b?.id ?? ""; token = b?.token ?? ""; }
+      catch { /* form body */ }
+    }
+    // RFC 8058 one-click POSTs carry the signed link in the URL.
+    id = id || (url.searchParams.get("id") ?? "");
+    token = token || (url.searchParams.get("token") ?? "");
+    const done = await recordOutreachOptOut(
+      { env, store, fetchImpl, id, token }).catch(() => false);
+    if ((request.headers.get("accept") ?? "").includes("text/html"))
+      return htmlPage(`<p>${done
+        ? "You're opted out. No more Encore outreach emails."
+        : "That link didn't match. Reply no to the email and we'll stop."}</p>`);
+    return json({ ok: true, optedOut: done });
   }
   if (action === "venue-claim" || action === "submit-show") {
     // Venue claim + show submission for review: verification
