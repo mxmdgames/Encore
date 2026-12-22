@@ -11,6 +11,7 @@ import { cleanSecret, cronAuthorized, runUpdatesCheck, sendConfirmationIfDue, se
 import { warmCityCache } from "../../lib/city-cache.js";
 import { runUsageReport, countStats } from "../../lib/usage-meter.js";
 import { validSourceBucket } from "../../lib/source-bucket.js";
+import { isBotUserAgent } from "../../lib/out-click.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import {
   storeSubmission, validateClaim, validateSubmission,
@@ -227,10 +228,19 @@ export async function onRequestPost({ request, env, fetchImpl }) {
     // Source bucket enum only (Weekly Intent attribution); the raw
     // referrer/URL never reaches the server. DNT/GPC not counted.
     const s = validSourceBucket(body?.s);
+    // Weekly Intent integrity: bot UAs never count (matching
+    // ticket clicks), and a generous per-caller ceiling stops
+    // scripted save/browse inflation. Gate faults skip counting
+    // only; the response stays ok so UX never breaks on analytics.
     if (k && store && request.headers.get("dnt") !== "1" &&
-        request.headers.get("sec-gpc") !== "1")
-      await countStats(store,
-        s ? { [k]: 1, [`${k}_src_${s}`]: 1 } : { [k]: 1 }, { fetchImpl });
+        request.headers.get("sec-gpc") !== "1" &&
+        !isBotUserAgent(request.headers.get("user-agent"))) {
+      const gate = await windowGate(store, request, "count", env,
+        { limit: 240, windowSec: 3600 }, fetchImpl).catch(() => null);
+      if (gate?.allowed)
+        await countStats(store,
+          s ? { [k]: 1, [`${k}_src_${s}`]: 1 } : { [k]: 1 }, { fetchImpl });
+    }
     return json({ ok: true });
   }
   if (action === "admin-review") {
@@ -354,11 +364,16 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         `subscribe:email:${emailHash.slice(0, 32)}`,
         { limit: 5, windowSec: 3600 }, fetchImpl);
       if (!emailGate.allowed) return rateLimited(emailGate.retryAfterSec);
-      await subscribe(store, valid, fetchImpl);
+      const subResult = await subscribe(store, valid, fetchImpl);
       const signupBucket = validSourceBucket(body?.s);
-      await countStats(store, signupBucket
-        ? { signups_submitted: 1, [`signups_submitted_src_${signupBucket}`]: 1 }
-        : { signups_submitted: 1 }, { fetchImpl }).catch(() => {});
+      // Count a submitted signup only when it created/changed a
+      // record: repeat submits of the same favorites are not new
+      // intent and would inflate source conversion. The response
+      // stays constant either way (no enumeration oracle).
+      if (subResult?.created || subResult?.changed)
+        await countStats(store, signupBucket
+          ? { signups_submitted: 1, [`signups_submitted_src_${signupBucket}`]: 1 }
+          : { signups_submitted: 1 }, { fetchImpl }).catch(() => {});
       // Confirmation goes out immediately (UI says "check your
       // email"); cadence-gated inside, daily checker is the
       // retry path. Failure never changes the constant response.
@@ -406,7 +421,7 @@ export async function onRequestPost({ request, env, fetchImpl }) {
         const { confirmed, emailHash } = await confirmSubscription(store, token, fetchImpl);
         let welcome = "none";
         if (confirmed) {
-          countStats(store,{signups_confirmed:1},{fetchImpl}).catch(()=>{});
+          await countStats(store,{signups_confirmed:1},{fetchImpl}).catch(()=>{});
           // Immediate update: current upcoming dates for the
           // just-confirmed favorites, right now. Failure keeps
           // welcomePending set; the daily checker retries.
