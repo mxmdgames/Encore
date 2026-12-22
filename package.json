@@ -21,7 +21,7 @@
     "pages:dev": "wrangler pages dev dist",
     "pages:deploy": "npm run build && wrangler pages deploy dist",
     "typecheck": "tsc --noEmit",
-    "test:core": "node --test lib/updates.test.mjs lib/updates-check.test.mjs lib/admin-stats.test.mjs lib/calendar.test.mjs lib/artist-schedule.test.mjs lib/artist-identity.test.mjs lib/listen-more.test.mjs lib/usage-meter.test.mjs lib/rate-limit.test.mjs lib/venue-calendars.test.mjs lib/submit-show.test.mjs lib/venue-verify.test.mjs lib/venue-outreach.test.mjs lib/source-bucket.test.mjs lib/out-click.test.mjs src/encore-image.test.mjs lib/seo-pages.test.mjs"
+    "test:core": "node --test lib/updates.test.mjs lib/updates-check.test.mjs lib/admin-stats.test.mjs lib/calendar.test.mjs lib/artist-schedule.test.mjs lib/artist-identity.test.mjs lib/listen-more.test.mjs lib/usage-meter.test.mjs lib/rate-limit.test.mjs lib/venue-calendars.test.mjs lib/submit-show.test.mjs lib/venue-verify.test.mjs lib/venue-outreach.test.mjs lib/source-bucket.test.mjs lib/out-click.test.mjs src/encore-image.test.mjs lib/seo-pages.test.mjs lib/encore-social.test.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "5.100.10",

@@ -206,6 +206,7 @@ payload is aggregate counts only.
 
 ## Distribution
 
+- **Social:** Instagram @encoreroo, Facebook (Encoreroo Page, ID URL until vanity), YouTube @encoreroo; single source `lib/encore-social.js`, linked in site/SEO/email footers with rel=me + Organization sameAs. TikTok not linked until signup verified. Source buckets split instagram/tiktok/facebook (UTM + referrer), share kept for user shares.
 - **YouTube:** the Encoreroo channel
   ([youtube.com/@encoreroo](https://www.youtube.com/@encoreroo))
   exists with launch videos uploaded. As of December 21, 2026
@@ -233,6 +234,15 @@ template is ever configured, the disclosure page flips on in the
 same deploy. The current pivot is featured venues, premium alerts,
 and direct venue and artist partnerships, none of which are live
 yet. Search, playback, and saves will not be paywalled.
+
+## Lessons from other startups' failures
+
+`docs/STARTUP-LESSONS.md` is the guardrail playbook: why Grooveshark,
+imeem, Turntable.fm, Rdio, and Last.fm's radio died, what Songkick's
+ticketing fight and Bandsintown's plumbing model teach, Encore's own
+early mistakes, early-warning metrics, kill switches, and the
+pre-launch guardrails checklist. When a growth idea conflicts with
+that document, the document wins until it is deliberately rewritten.
 
 ## Known limits
 

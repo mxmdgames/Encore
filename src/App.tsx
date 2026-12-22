@@ -15,8 +15,10 @@ ChevronLeft,
 ChevronRight,
 Disc3,
 ExternalLink,
+Facebook,
 Heart,
 Home,
+Instagram,
 Library,
 ListMusic,
 Mail,
@@ -35,6 +37,7 @@ SlidersHorizontal,
 Ticket,
 Video,
 X,
+Youtube,
 } from "lucide-react";
 import { api, sourceDisclosureLines, type ApiResponse } from "./api";
 import { ENCORE_BUILD } from "./build-id.generated";
@@ -43,6 +46,7 @@ import { marketplaceTicketSearch } from "./encore-marketplace.js";
 import { affiliateHref, anyAffiliate, AFFILIATE_CONFIG, PAID_LINK_DISCLOSURE, outHref } from "./encore-affiliate.js";
 import { countEvent, sourceBucket } from "./encore-count.js";
 import { imageSrcSet } from "./encore-image.js";
+import { SOCIAL_LINKS } from "../lib/encore-social.js";
 import { fmtAsOf } from "./encore-asof.js";
 import {
   distanceBadge, radiusClause, radiusCountLine, radiusSentence,
@@ -151,6 +155,20 @@ interface Track {
   streamType: "mp3" | "hls" | null;
   pageUrl: string;
   event?: ConcertEvent;
+}
+
+const SOCIAL_ICONS: Record<string, typeof Instagram> = { instagram: Instagram, facebook: Facebook, youtube: Youtube };
+function SocialLinks() {
+  return (
+    <nav aria-label="Encore on social media" className="mt-2 flex flex-wrap items-center gap-2">
+      <span className="font-bold text-white">Follow Encore</span>
+      {SOCIAL_LINKS.map((l) => { const Icon = SOCIAL_ICONS[l.id]; return (
+        <a key={l.id} href={l.href} target="_blank" rel="me noreferrer" aria-label={`Encore on ${l.label} ${l.handle}`}
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-[#2a2a2a] px-3 py-2 text-[#b3b3b3] hover:border-[#1ed760] hover:text-white focus-visible:outline-2 focus-visible:outline-[#1ed760]">
+          {Icon ? <Icon size={16} aria-hidden /> : null}<span>{l.label}</span>
+        </a>); })}
+    </nav>
+  );
 }
 
 function toTrack(a: AudioItem, artist: string, billingIndex: number): Track {
@@ -4387,6 +4405,7 @@ export function App() {
                   {" · "}
                   <a href="/phoenix/tonight" className="underline hover:text-white">Tonight</a>
                 </p>
+                <SocialLinks />
                 <p className="mt-1">
                   <a href="/privacy" className="underline hover:text-white">Privacy</a>
                   {" · "}
