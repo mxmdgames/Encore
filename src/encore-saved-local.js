@@ -31,6 +31,7 @@
 // arrive under different source prefixes. See migrateEventId.
 
 import { isUnambiguousPlaceholderPlace } from "./encore-placeholder-venue.js";
+import { VENUE_HOSTS } from "../lib/venue-calendars.js";
 
 export const SAVED_KEY = "encore:saved";
 export const LEGACY_SAVED_KEY = "encore-saved-shows-v1";
@@ -227,8 +228,8 @@ const SOURCE_HOSTS = {
   ticketweb: ["ticketweb.com", "www.ticketweb.com"],
   vividseats: ["vividseats.com", "www.vividseats.com"],
   // Venue calendars lane (source "Venue calendars" -> venuecalendars):
-  // curated registry hosts only, mirrors server EVENT_HOSTS.venue.
-  venuecalendars: ["yuccatap.com", "www.yuccatap.com"],
+  // registry-derived hosts, mirrors server EVENT_HOSTS.venue exactly.
+  venuecalendars: [...VENUE_HOSTS],
 };
 const ALL_EVENT_HOSTS = Object.values(SOURCE_HOSTS).flat();
 const PRICE_HOSTS = ["vividseats.com", "www.vividseats.com"];
