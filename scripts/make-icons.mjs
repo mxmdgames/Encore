@@ -3,7 +3,9 @@
 // binaries are minted at build time into public/ before vite copies it
 // to dist/. Deterministic output. Outputs: PWA icons (192/512), a
 // maskable 512 (disc inside the safe zone), apple-touch-icon (180),
-// favicon-32, and the 1200x630 Open Graph / Twitter card (og-image.png).
+// favicon-32, favicon-48, a multi-size favicon.ico (48/32/16 — Google
+// requires a raster favicon at a multiple of 48px), and the 1200x630
+// Open Graph / Twitter card (og-image.png).
 import { deflateSync } from "node:zlib";
 import { writeFileSync } from "node:fs";
 import { MASCOT_PNGS } from "./mascot-data.mjs";
@@ -176,24 +178,45 @@ out("icon-512.png", icon(512));
 // Maskable: keep the disc inside the central safe zone (80% diameter).
 out("icon-maskable-512.png", icon(512, 0.34));
 out("apple-touch-icon.png", icon(180));
+const favicon16 = icon(16);
 const favicon32 = icon(32);
+const favicon48 = icon(48);
 out("favicon-32.png", favicon32);
-// favicon.ico: ICO container wrapping the 32px PNG, for clients that
-// request /favicon.ico directly instead of reading the <link> tags.
-const ico = Buffer.alloc(22);
-ico.writeUInt16LE(1, 2); // type: icon
-ico.writeUInt16LE(1, 4); // one image
-ico[6] = 32; ico[7] = 32; // width, height
-ico.writeUInt16LE(1, 10); // color planes
-ico.writeUInt16LE(32, 12); // bits per pixel
-ico.writeUInt32LE(favicon32.length, 14);
-ico.writeUInt32LE(22, 18); // offset of PNG data
-out("favicon.ico", Buffer.concat([ico, favicon32]));
+out("favicon-48.png", favicon48);
+// favicon.ico: multi-size ICO container with PNG-compressed entries
+// (48/32/16), for clients that request /favicon.ico directly instead of
+// reading the <link> tags. The 48px entry matters: Google only accepts
+// raster favicons whose size is a multiple of 48px (SVG is exempt), so a
+// 32px-only ICO gets skipped and search results fall back to the globe.
+function icoFromPngs(images) {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(1, 2); // type: icon
+  header.writeUInt16LE(images.length, 4); // image count
+  const entries = [];
+  let offset = 6 + images.length * 16;
+  for (const { size, buf } of images) {
+    const e = Buffer.alloc(16);
+    e[0] = size >= 256 ? 0 : size; // width (0 means 256)
+    e[1] = size >= 256 ? 0 : size; // height
+    e.writeUInt16LE(1, 4); // color planes
+    e.writeUInt16LE(32, 6); // bits per pixel
+    e.writeUInt32LE(buf.length, 8); // PNG data length
+    e.writeUInt32LE(offset, 12); // PNG data offset
+    offset += buf.length;
+    entries.push(e);
+  }
+  return Buffer.concat([header, ...entries, ...images.map((i) => i.buf)]);
+}
+out("favicon.ico", icoFromPngs([
+  { size: 48, buf: favicon48 },
+  { size: 32, buf: favicon32 },
+  { size: 16, buf: favicon16 },
+]));
 out("og-image.png", ogImage());
 for (const [name, b64] of Object.entries(MASCOT_PNGS))
   out(name, Buffer.from(b64, "base64"));
 console.info(
   "icons: public/icon-192.png public/icon-512.png " +
   "public/icon-maskable-512.png public/apple-touch-icon.png " +
-  "public/favicon-32.png public/favicon.ico public/og-image.png " +
+  "public/favicon-32.png public/favicon-48.png public/favicon.ico public/og-image.png " +
   Object.keys(MASCOT_PNGS).map((n) => `public/${n}`).join(" "));
