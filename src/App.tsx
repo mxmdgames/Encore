@@ -109,7 +109,7 @@ import {
   whenRange,
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
-import { eventSharePath } from "./encore-share-url.js";
+import { eventSharePath, venuePagePath } from "./encore-share-url.js";
 import {
   hasAnySignup,
   peekPrompt,
@@ -385,14 +385,19 @@ const GRADIENTS: Array<[string, string]> = [
 function venueLabel(event: { venue?: string | null }): string {
   return isPlaceholderVenue(event.venue) ? "Venue to be announced" : event.venue!.trim();
 }
-function placeLabel(event: {
-  venue?: string | null; city?: string | null; state?: string | null;
-}): string {
+function placeLocality(event: {
+  city?: string | null; state?: string | null;
+}): string | null {
   const city = typeof event.city === "string" && !isPlaceholderVenue(event.city)
     ? event.city.trim() : null;
   const state = typeof event.state === "string" && /^[A-Za-z]{2}$/.test(event.state.trim())
     ? event.state.trim().toUpperCase() : null;
-  const locality = city ? (state ? `${city}, ${state}` : city) : null;
+  return city ? (state ? `${city}, ${state}` : city) : null;
+}
+function placeLabel(event: {
+  venue?: string | null; city?: string | null; state?: string | null;
+}): string {
+  const locality = placeLocality(event);
   return locality ? `${venueLabel(event)} · ${locality}` : venueLabel(event);
 }
 
@@ -5976,6 +5981,57 @@ function DoorReportSection({
   );
 }
 
+// Verified venue info block (registry info: age / door / access,
+// from the venue's own website only). Rendered at the TOP of the
+// show detail body — directly under the header, above the playlist —
+// so it is visible without scrolling past the tracks. Renders only
+// when the venue has verified info; the caller gates on venueInfo.
+function VenueInfoBlock({
+  info,
+  venue,
+}: {
+  info: NonNullable<ReturnType<typeof venueInfoFor>>;
+  venue: string | null | undefined;
+}) {
+  return (
+    <div className="mt-4 rounded-xl bg-[#181818] p-4">
+      <h2 className="text-base font-bold">Good to know</h2>
+      <div className="mt-1.5 space-y-1 text-sm text-[#b3b3b3]">
+        {info.agePolicy && (
+          <p>
+            <span className="font-bold text-white">Age policy:</span>{" "}
+            {info.agePolicy} — as stated by the venue
+          </p>
+        )}
+        {info.doorPolicy && (
+          <p>
+            <span className="font-bold text-white">At the door:</span>{" "}
+            {info.doorPolicy}
+          </p>
+        )}
+        {info.adaAccess && (
+          <p>
+            <span className="font-bold text-white">Accessibility:</span>{" "}
+            {info.adaAccess}
+          </p>
+        )}
+        {info.doorPolicy && (
+          <p className="text-xs">
+            That is the venue's stated policy — door enforcement can
+            vary night to night.
+          </p>
+        )}
+        {info.doorPolicy && venue && (
+          <DoorReportSection
+            venue={venue}
+            statedPolicy={info.doorPolicy}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function EventDetail({
   event,
   imageMap,
@@ -6285,6 +6341,11 @@ function EventDetail({
   // Verified venue info (registry, from the venue's own website only);
   // null for venues without verified info — the block simply doesn't render.
   const venueInfo = venueInfoFor(event.venue);
+  // This venue's page on the site (/venue/...), minted fail-closed
+  // with the share-link rules; null when no page is known to exist,
+  // in which case the header shows the venue name as plain text.
+  const venuePage = venuePagePath(event, undefined, isPlaceholderVenue);
+  const venueLocality = placeLocality(event);
   const singleLabel = `${event.artist} sampler`;
   const isSingleQueue = nowPlaying?.event.id === event.id && nowPlaying.label === singleLabel;
 
@@ -6372,7 +6433,18 @@ function EventDetail({
             <p className="mt-1 text-sm text-[#e5e5e5] sm:mt-2">
               {fmtDate(event.date)}
               {event.endDate ? ` – ${fmtDate(event.endDate)}` : ""}
-              {time ? ` · listed time ${time}` : ""} · {placeLabel(event)}
+              {time ? ` · listed time ${time}` : ""} ·{" "}
+              {venuePage ? (
+                <a
+                  href={venuePage}
+                  className="font-bold text-white underline decoration-white/40 underline-offset-4 transition hover:decoration-white"
+                >
+                  {venueLabel(event)}
+                </a>
+              ) : (
+                venueLabel(event)
+              )}
+              {venueLocality ? ` · ${venueLocality}` : ""}
               {distanceBadge(event.distanceMiles, anchorLabel)
                 ? ` · ${distanceBadge(event.distanceMiles, anchorLabel)}`
                 : ""}
@@ -6513,6 +6585,7 @@ function EventDetail({
 
 
       <div className="px-4 pb-8 sm:px-6">
+        {venueInfo && <VenueInfoBlock info={venueInfo} venue={event.venue} />}
         {multiArtist ? (
           <>
 
@@ -6806,46 +6879,11 @@ function EventDetail({
 
         {!multiArtist && <ListenMore artist={event.artist} />}
         {(visibleInfo?.genre ||
-          venueInfo ||
           mapsLinks(event) ||
           isPlaceholderVenue(event.venue) ||
           (event.priceUrl && event.price !== null && event.priceSource)) && (
           <div className="mt-10">
             <h2 className="text-lg font-bold">Venue &amp; links</h2>
-            {venueInfo && (
-              <div className="mt-2 space-y-1 text-sm text-[#b3b3b3]">
-                {venueInfo.agePolicy && (
-                  <p>
-                    <span className="font-bold text-white">Age policy:</span>{" "}
-                    {venueInfo.agePolicy} — as stated by the venue
-                  </p>
-                )}
-                {venueInfo.doorPolicy && (
-                  <p>
-                    <span className="font-bold text-white">At the door:</span>{" "}
-                    {venueInfo.doorPolicy}
-                  </p>
-                )}
-                {venueInfo.adaAccess && (
-                  <p>
-                    <span className="font-bold text-white">Accessibility:</span>{" "}
-                    {venueInfo.adaAccess}
-                  </p>
-                )}
-                {venueInfo.doorPolicy && (
-                  <p className="text-xs">
-                    That is the venue's stated policy — door enforcement can
-                    vary night to night.
-                  </p>
-                )}
-                {venueInfo.doorPolicy && event.venue && (
-                  <DoorReportSection
-                    venue={event.venue}
-                    statedPolicy={venueInfo.doorPolicy}
-                  />
-                )}
-              </div>
-            )}
             {visibleInfo?.genre && (
               <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
                 <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-bold">

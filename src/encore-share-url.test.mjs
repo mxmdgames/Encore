@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { slugifyName, seoCitySlug, eventSharePath } from "./encore-share-url.js";
+import { slugifyName, seoCitySlug, eventSharePath, venuePagePath } from "./encore-share-url.js";
 import { slugify } from "../lib/seo-pages.js";
 
 test("slugifyName matches server slugify exactly", () => {
@@ -46,4 +46,50 @@ test("eventSharePath artist first, venue fallback, fail-closed", () => {
   assert.equal(eventSharePath({ date: "2026-12-19", artist: "Test Act", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
   assert.equal(eventSharePath({date:"2026-12-21",artist:"Dom Flemons",venue:"191 Toole",city:"Tucson",state:"AZ"},{city:"Phoenix",state:"AZ"},undefined,"2026-12-22"),"/artist/tucson/dom-flemons");
   for(const n of ["Christmas Lights","Ladies Night","Paint and Sip Night","Craft Fair","Volunteer Training"]) assert.equal(eventSharePath({date:"2026-12-23",artist:n,venue:"Rialto Theatre"},tucson,undefined,"2026-12-21"),null,n);
+});
+
+test("venuePagePath curated bare slug, dynamic fallback, fail-closed", () => {
+  const phoenix = { city: "Phoenix", state: "AZ" };
+  // Curated room in its own city -> bare /venue/<slug>.
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "The Van Buren", city: "Phoenix", state: "AZ" }, phoenix, undefined, "2026-12-21"),
+    "/venue/the-van-buren");
+  // Alias + Tempe room on the phoenix pool.
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "Marquee Theater", city: "Tempe", state: "AZ" }, phoenix, undefined, "2026-12-21"),
+    "/venue/marquee-theatre");
+  // Curated page exists regardless of this event's date window.
+  assert.equal(
+    venuePagePath({ date: "2027-06-01", artist: "Test Act", venue: "Rialto Theatre", city: "Tucson", state: "AZ" }, { city: "Tucson", state: "AZ" }, undefined, "2026-12-21"),
+    "/venue/rialto-theatre");
+  // No SEO city known, but the event's city text names the room's city.
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "The Van Buren", city: "Phoenix" }, null, undefined, "2026-12-21"),
+    "/venue/the-van-buren");
+  // Same-named room in another known city is a different room.
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "Black Cat", city: "Portland", state: "OR" }, { city: "Portland", state: "OR" }, undefined, "2026-12-21"),
+    null);
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "Black Cat", city: "Washington", state: "DC" }, null, undefined, "2026-12-21"),
+    "/venue/black-cat");
+  // Non-curated room -> dynamic share page under eventSharePath rules.
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "Thunderbird Lounge", city: "Phoenix", state: "AZ" }, phoenix, undefined, "2026-12-21"),
+    "/venue/phoenix/thunderbird-lounge");
+  // ... and only inside the server pool window / for concert listings.
+  assert.equal(
+    venuePagePath({ date: "2027-06-01", artist: "Test Act", venue: "Thunderbird Lounge", city: "Phoenix", state: "AZ" }, phoenix, undefined, "2026-12-21"),
+    null);
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Trivia Night", venue: "Thunderbird Lounge", city: "Phoenix", state: "AZ" }, phoenix, undefined, "2026-12-21"),
+    null);
+  // Unknown city, placeholder venue, missing event -> null.
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "Some Room", city: "Austin", state: "TX" }, { city: "Austin", state: "TX" }, undefined, "2026-12-21"),
+    null);
+  assert.equal(
+    venuePagePath({ date: "2026-12-23", artist: "Test Act", venue: "Venue TBA", city: "Phoenix", state: "AZ" }, phoenix, (v) => v === "Venue TBA", "2026-12-21"),
+    null);
+  assert.equal(venuePagePath(null, phoenix), null);
 });
