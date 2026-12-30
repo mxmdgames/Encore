@@ -208,6 +208,11 @@ export function mergeEvents(a, b) {
   // verbatim sentence from the listing text; layer 1, 2026-12-29).
   const doorDonor = winner.doorNote ? winner
     : loser.doorNote ? loser : null;
+  // Venue website seed likewise carries its donor: the click-crawl
+  // passes it to the venue-info read as the official-site hint for
+  // non-registry venues (2026-12-29). The server re-validates it.
+  const venueUrlDonor = winner.venueUrl ? winner
+    : loser.venueUrl ? loser : null;
   // Credited-source union (zz-coverage-persource-spec §3.2): internal
   // _srcs tags the shim stamps at envelope admission (envelope lane,
   // never the row's own source string) union across winner/loser so a
@@ -258,6 +263,7 @@ export function mergeEvents(a, b) {
     ageRestrictionSource: ageDonor ? ageDonor.ageRestrictionSource ?? null : null,
     doorNote: doorDonor ? doorDonor.doorNote : null,
     doorNoteSource: doorDonor ? doorDonor.doorNoteSource ?? null : null,
+    venueUrl: venueUrlDonor ? venueUrlDonor.venueUrl : null,
   };
 }
 

@@ -5799,6 +5799,7 @@ const DOOR_CATEGORY_OPTIONS: [string, string][] = [
   ["metal", "Metal check / wanding"],
   ["food", "Outside food or drinks"],
   ["cameras", "Cameras / recording"],
+  ["policy", "The door policy itself"],
   ["other", "Something else"],
 ];
 
@@ -5810,12 +5811,19 @@ const DOOR_CATEGORY_OPTIONS: [string, string][] = [
 function DoorReportSection({
   venue,
   statedPolicy,
+  contribution = false,
 }: {
   venue: string;
   statedPolicy: string;
+  // Tier 3 (2026-12-29): when no stated policy could be found
+  // anywhere, the form flips from "what was different" to a
+  // contribution — the attendee states the venue's door rule as
+  // they know it. Same queue, same review, same corroboration
+  // display; a contribution never becomes stated policy.
+  contribution?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [category, setCategory] = useState("bags");
+  const [category, setCategory] = useState(contribution ? "policy" : "bags");
   const [happened, setHappened] = useState("");
   const [showDate, setShowDate] = useState("");
   const [stated, setStated] = useState(statedPolicy);
@@ -5844,7 +5852,9 @@ function DoorReportSection({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           venue, category, happened: happened.trim(),
-          showDate, stated: stated.trim() || null, website,
+          showDate, stated: contribution ? null : stated.trim() || null,
+          website,
+          ...(contribution ? { kind: "contribution" } : {}),
         }),
       });
       if (!res.ok) {
@@ -5899,7 +5909,9 @@ function DoorReportSection({
       ) : open ? (
         <div className="mt-2 space-y-2">
           <label className="block">
-            <span className="mb-1 block text-xs font-bold">What was different?</span>
+            <span className="mb-1 block text-xs font-bold">
+              {contribution ? "What is the rule about?" : "What was different?"}
+            </span>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
@@ -5912,33 +5924,41 @@ function DoorReportSection({
               ))}
             </select>
           </label>
+          {!contribution && (
+            <label className="block">
+              <span className="mb-1 block text-xs font-bold">
+                What did the venue's policy say?
+              </span>
+              <input
+                value={stated}
+                onChange={(e) => setStated(e.target.value)}
+                placeholder="Not stated"
+                maxLength={300}
+                className={inputCls}
+              />
+            </label>
+          )}
           <label className="block">
             <span className="mb-1 block text-xs font-bold">
-              What did the venue's policy say?
-            </span>
-            <input
-              value={stated}
-              onChange={(e) => setStated(e.target.value)}
-              placeholder="Not stated"
-              maxLength={300}
-              className={inputCls}
-            />
-          </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-bold">
-              What actually happened at the door?
+              {contribution
+                ? "What is the venue's door rule?"
+                : "What actually happened at the door?"}
             </span>
             <textarea
               value={happened}
               onChange={(e) => setHappened(e.target.value)}
               rows={3}
               maxLength={500}
-              placeholder="e.g. My sealed water bottle was confiscated at the door"
+              placeholder={contribution
+                ? "e.g. All bags are searched at the door and no outside drinks are allowed"
+                : "e.g. My sealed water bottle was confiscated at the door"}
               className={inputCls}
             />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs font-bold">Show date</span>
+            <span className="mb-1 block text-xs font-bold">
+              {contribution ? "When did you last go?" : "Show date"}
+            </span>
             <input
               type="date"
               required
@@ -5974,29 +5994,60 @@ function DoorReportSection({
           onClick={() => setOpen(true)}
           className="tap mt-1 text-sm font-bold text-white underline underline-offset-4"
         >
-          Was the door different?
+          {contribution
+            ? "Know this venue's door rules? Contribute them"
+            : "Was the door different?"}
         </button>
       )}
     </div>
   );
 }
 
-// Verified venue info block (registry info: age / door / access,
-// from the venue's own website only). Rendered at the TOP of the
-// show detail body — directly under the header, above the playlist —
-// so it is visible without scrolling past the tracks. Renders only
-// when the venue has verified info; the caller gates on venueInfo.
+// Per-field provenance for resolved venue info (from the
+// venue-info API): venue-site quotes came from the venue's own
+// pages, web-search quotes were found through a DuckDuckGo search
+// and are labeled as such — never presented as the venue's site.
+type VenueInfoSource = {
+  sourceType: "venue-site" | "web-search" | "registry";
+  sourceUrl: string | null;
+  viaSnippet?: boolean;
+  reviewed?: boolean;
+};
+
+const sourceHost = (url: string | null): string | null => {
+  if (!url) return null;
+  try { return new URL(url).hostname.replace(/^www\./, ""); }
+  catch { return null; }
+};
+
+function webSearchLabel(source?: VenueInfoSource | null): string | null {
+  if (!source || source.sourceType !== "web-search") return null;
+  const host = sourceHost(source.sourceUrl);
+  return `Found via web search${host ? ` — ${host}` : ""}` +
+    `${source.viaSnippet ? " (from a search result snippet)" : ""}.`;
+}
+
+// Venue info block (registry info + crawler statements: age /
+// door / access). Rendered in the Venue & links section, directly
+// under the maps/directions info (Kim, 2026-12-29) — the venue
+// context, not the top of the page. Renders only when the venue
+// has info; the caller gates on venueInfo.
 function VenueInfoBlock({
   info,
+  sources,
   venue,
   showDoorNote,
   showDoorNoteSource,
 }: {
   info: NonNullable<ReturnType<typeof venueInfoFor>>;
+  sources?: Partial<Record<"doorPolicy" | "agePolicy" | "adaAccess", VenueInfoSource>> | null;
   venue: string | null | undefined;
   showDoorNote?: string | null;
   showDoorNoteSource?: string | null;
 }) {
+  const ageWeb = webSearchLabel(sources?.agePolicy);
+  const doorWeb = webSearchLabel(sources?.doorPolicy);
+  const adaWeb = webSearchLabel(sources?.adaAccess);
   return (
     <div className="mt-4 rounded-xl bg-[#181818] p-4">
       <h2 className="text-base font-bold">Good to know</h2>
@@ -6004,19 +6055,23 @@ function VenueInfoBlock({
         {info.agePolicy && (
           <p>
             <span className="font-bold text-white">Age policy:</span>{" "}
-            {info.agePolicy} — as stated by the venue
+            {info.agePolicy}
+            {ageWeb ? "" : " — as stated by the venue"}
+            {ageWeb && <span className="block text-xs">{ageWeb}</span>}
           </p>
         )}
         {info.doorPolicy && (
           <p>
             <span className="font-bold text-white">At the door:</span>{" "}
             {info.doorPolicy}
+            {doorWeb && <span className="block text-xs">{doorWeb}</span>}
           </p>
         )}
         {info.adaAccess && (
           <p>
             <span className="font-bold text-white">Accessibility:</span>{" "}
             {info.adaAccess}
+            {adaWeb && <span className="block text-xs">{adaWeb}</span>}
           </p>
         )}
         {info.doorPolicy && (
@@ -6041,6 +6096,50 @@ function VenueInfoBlock({
           />
         )}
       </div>
+    </div>
+  );
+}
+
+// Tier 3 (2026-12-29): both the venue's own site and a web search
+// came up empty. Instead of showing nothing, the block says what
+// was looked through and what was looked for — from the persisted
+// search record, so later loads render the same note without
+// re-searching — and invites a contribution through the
+// door-report flow.
+type VenueSearchRecord = {
+  venue?: string | null;
+  at: string;
+  siteAttempted: boolean;
+  webSearched: boolean;
+  missing: string[];
+};
+
+function VenueSearchNoteBlock({
+  venue,
+  search,
+}: {
+  venue: string | null | undefined;
+  search: VenueSearchRecord;
+}) {
+  const name = search.venue ?? venue ?? "this venue";
+  const looked = [
+    search.siteAttempted ? `checked ${name}'s official site` : null,
+    search.webSearched ? "searched the web" : null,
+  ].filter(Boolean).join(" and ");
+  return (
+    <div className="mt-4 rounded-xl bg-[#181818] p-4">
+      <h2 className="text-base font-bold">Good to know</h2>
+      <p className="mt-1.5 text-sm text-[#b3b3b3]">
+        We {looked || "looked"}
+        {search.missing.length
+          ? ` for its ${search.missing.join(", ")}`
+          : ""}
+        {" "}on {fmtDate(search.at.slice(0, 10))} and couldn't find a
+        stated policy.
+      </p>
+      {venue && (
+        <DoorReportSection venue={venue} statedPolicy="" contribution />
+      )}
     </div>
   );
 }
@@ -6354,23 +6453,44 @@ function EventDetail({
   // Verified venue info (registry, from the venue's own website only);
   // null for venues without verified info — the block simply doesn't render.
   const staticVenueInfo = venueInfoFor(event.venue);
-  // Layer 2 (2026-12-29): the live resolution merges human-approved
-  // crawler quotes (from the venue's own site) over the registry, so
-  // an approval goes live with no deploy. Static registry info is
-  // the fallback while the query is in flight or if it fails.
+  // Venue info read (2026-12-29): the registry's curated info is
+  // the instant fallback; this fetch asks the server for the
+  // RESOLVED info (registry merged under click-crawled live
+  // statements merged under the approved overlay) plus per-field
+  // provenance and, when nothing could be found anywhere, the
+  // persisted search record for the transparency note. CLICK
+  // CRAWL: for a venue with no info and a due crawl state, the
+  // server crawls that venue at this moment (own site, then web
+  // search) — the view never blocks on it; react-query swaps the
+  // data in when the read returns. The event's venueUrl seed is
+  // passed as the official-site hint for non-registry venues (the
+  // server re-validates it), and the city for the web search.
   const liveVenueInfoQuery = useQuery({
-    queryKey: ["venue-info", event.venue],
+    queryKey: ["venue-info", event.venue, event.venueUrl, event.city],
     enabled: Boolean(event.venue),
     staleTime: 5 * 60_000,
     queryFn: async () => {
-      const res = await fetch(
-        `/api/saved?updates=venue-info&venue=${encodeURIComponent(event.venue!)}`);
+      const params = new URLSearchParams({
+        updates: "venue-info", venue: event.venue!,
+      });
+      if (event.venueUrl) params.set("site", event.venueUrl);
+      if (event.city) params.set("city", event.city);
+      const res = await fetch(`/api/saved?${params.toString()}`);
       if (!res.ok) return null;
       const data = await res.json().catch(() => null);
-      return (data?.info ?? null) as ReturnType<typeof venueInfoFor>;
+      if (!data) return null;
+      return {
+        info: (data.info ?? null) as ReturnType<typeof venueInfoFor>,
+        sources: (data.sources ?? null) as
+          Partial<Record<"doorPolicy" | "agePolicy" | "adaAccess",
+            VenueInfoSource>> | null,
+        search: (data.search ?? null) as VenueSearchRecord | null,
+      };
     },
   });
-  const venueInfo = liveVenueInfoQuery.data ?? staticVenueInfo;
+  const venueInfo = liveVenueInfoQuery.data?.info ?? staticVenueInfo;
+  const venueInfoSources = liveVenueInfoQuery.data?.sources ?? null;
+  const venueSearch = liveVenueInfoQuery.data?.search ?? null;
   // This venue's page on the site (/venue/...), minted fail-closed
   // with the share-link rules; null when no page is known to exist,
   // in which case the header shows the venue name as plain text.
@@ -6615,25 +6735,6 @@ function EventDetail({
 
 
       <div className="px-4 pb-8 sm:px-6">
-        {venueInfo ? (
-          <VenueInfoBlock
-            info={venueInfo}
-            venue={event.venue}
-            showDoorNote={event.doorNote}
-            showDoorNoteSource={event.doorNoteSource}
-          />
-        ) : event.doorNote ? (
-          <div className="mt-4 rounded-xl bg-[#181818] p-4">
-            <h2 className="text-base font-bold">Good to know</h2>
-            <p className="mt-1.5 text-sm text-[#b3b3b3]">
-              <span className="font-bold text-white">For this show:</span>{" "}
-              {event.doorNote}
-              {event.doorNoteSource
-                ? ` — as listed by ${event.doorNoteSource}`
-                : ""}
-            </p>
-          </div>
-        ) : null}
         {multiArtist ? (
           <>
 
@@ -6929,6 +7030,9 @@ function EventDetail({
         {(visibleInfo?.genre ||
           mapsLinks(event) ||
           isPlaceholderVenue(event.venue) ||
+          venueInfo ||
+          event.doorNote ||
+          venueSearch ||
           (event.priceUrl && event.price !== null && event.priceSource)) && (
           <div className="mt-10">
             <h2 className="text-lg font-bold">Venue &amp; links</h2>
@@ -7008,6 +7112,37 @@ function EventDetail({
               {priceLabel(event, { ignoreSoldOut: true })} <ExternalLink size={14} />
             </a>
           )}            </div>
+            {/* Door info sits directly under the maps/directions
+                info, inside the venue context (Kim, 2026-12-29):
+                stated policy (own site, or labeled web search),
+                per-show note, and the door-report form together —
+                or, when nothing was found anywhere, the
+                transparency note + contribution prompt. */}
+            {venueInfo ? (
+              <VenueInfoBlock
+                info={venueInfo}
+                sources={venueInfoSources}
+                venue={event.venue}
+                showDoorNote={event.doorNote}
+                showDoorNoteSource={event.doorNoteSource}
+              />
+            ) : event.doorNote ? (
+              <div className="mt-4 rounded-xl bg-[#181818] p-4">
+                <h2 className="text-base font-bold">Good to know</h2>
+                <p className="mt-1.5 text-sm text-[#b3b3b3]">
+                  <span className="font-bold text-white">For this show:</span>{" "}
+                  {event.doorNote}
+                  {event.doorNoteSource
+                    ? ` — as listed by ${event.doorNoteSource}`
+                    : ""}
+                </p>
+              </div>
+            ) : venueSearch ? (
+              <VenueSearchNoteBlock
+                venue={event.venue}
+                search={venueSearch}
+              />
+            ) : null}
           </div>
         )}
 
