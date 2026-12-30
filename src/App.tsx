@@ -6021,7 +6021,7 @@ function DoorReportSection({
 
 // Per-field provenance for resolved venue info (from the
 // venue-info API): venue-site quotes came from the venue's own
-// pages, web-search quotes were found through a DuckDuckGo search
+// pages, web-search quotes were found through a web search
 // and are labeled as such — never presented as the venue's site.
 type VenueInfoSource = {
   sourceType: "venue-site" | "web-search" | "registry";
@@ -6128,6 +6128,7 @@ type VenueSearchRecord = {
   siteAttempted: boolean;
   webSearched: boolean;
   webSearchBlocked?: boolean;
+  webSearchUnavailable?: boolean;
   missing: string[];
 };
 
@@ -6145,7 +6146,9 @@ function VenueSearchNoteBlock({
       ? search.webSearchBlocked
         ? "tried a web search, but the search was blocked"
         : "searched the web"
-      : null,
+      : search.webSearchUnavailable
+        ? "could not run a web search"
+        : null,
   ].filter(Boolean).join(" and ");
   return (
     <div className="mt-4 rounded-xl bg-[#181818] p-4">
