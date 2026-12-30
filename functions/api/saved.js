@@ -1,8 +1,12 @@
 import { apiError, json } from "../../lib/http.js";
 import {
-  handleAdminQueue, handleAdminReview, handleAdminStats,
-  handleAdminSubscribers,
+  handleAdminDoorReview, handleAdminQueue, handleAdminReview,
+  handleAdminStats, handleAdminSubscribers,
 } from "../../lib/admin-stats.js";
+import {
+  approvedDoorDisplay, doorReportsOff, storeDoorReport,
+  validateDoorReport,
+} from "../../lib/door-reports.js";
 import {
   gatherSignals, isDuplicateShow, scoreVerification, storeClaim,
   venueSubmitOff,
@@ -113,6 +117,19 @@ export async function onRequestGet({ request, env, fetchImpl }) {
     return handleAdminSubscribers({ request, env, fetchImpl });
   if (action === "admin-queue")
     return handleAdminQueue({ request, env, fetchImpl });
+  if (action === "door-reports") {
+    // Public display data for one venue's APPROVED door reports
+    // (evidence-only summary built by lib/door-reports.js; pending
+    // and rejected reports are never returned here, and no
+    // submitter data exists to return). Unconfigured store or an
+    // unknown venue simply means no reports to show.
+    const store = updatesStore(env);
+    if (!store) return json({ ok: true, display: null });
+    const venue = url.searchParams.get("venue") ?? "";
+    const display = await approvedDoorDisplay(store, venue, fetchImpl)
+      .catch(() => null);
+    return json({ ok: true, display });
+  }
   if (action === "check") {
     // Daily cron only (vercel.json). Requires CRON_SECRET env;
     // Vercel cron sends it as a Bearer token. Never public.
@@ -272,6 +289,44 @@ export async function onRequestPost({ request, env, fetchImpl }) {
   if (action === "admin-review") {
     const body = await request.json().catch(() => ({}));
     return handleAdminReview({ request, env, fetchImpl, body });
+  }
+  if (action === "admin-door-review") {
+    const body = await request.json().catch(() => ({}));
+    return handleAdminDoorReview({ request, env, fetchImpl, body });
+  }
+  if (action === "door-report") {
+    // Attendee door report (stage 3): lands in the admin review
+    // queue; nothing is public until approved there. No account,
+    // no submitter identity collected. Same spam posture as
+    // submit-show: same-site + JSON only, per-IP window limit,
+    // honeypot, strict validation (lib/door-reports.js).
+    if (!store) return unconfigured();
+    if (doorReportsOff(env))
+      return apiError(503, "submissions_off", "Reports are paused");
+    if (!sameSite(request))
+      return apiError(403, "forbidden", "Cross-site refused");
+    if (!/^application\/json\b/i.test(request.headers.get("content-type") ?? ""))
+      return apiError(415, "validation", "Content-Type must be application/json");
+    try {
+      const gate = await windowGate(store, request, "door-report", env,
+        { limit: 5, windowSec: 3600 }, fetchImpl);
+      if (!gate.allowed) return rateLimited(gate.retryAfterSec);
+    } catch {
+      return apiError(502, "store_unavailable", "Couldn't save that — try again");
+    }
+    let body;
+    try { body = await request.json(); }
+    catch { return apiError(400, "validation", "Invalid JSON"); }
+    const valid = validateDoorReport(body);
+    if (valid.honeypot) return json({ ok: true }); // silent drop
+    if (valid.error) return apiError(400, "validation", valid.error);
+    try {
+      await storeDoorReport(store, valid.report, fetchImpl);
+      await countStats(store, { door_reports_submitted: 1 }, { fetchImpl }).catch(() => {});
+      return json({ ok: true, status: "pending-review" });
+    } catch {
+      return apiError(502, "store_unavailable", "Couldn't save that — try again");
+    }
   }
   if (action === "admin-outreach") {
     // Allowlisted-ledger venue outreach, admin token only,

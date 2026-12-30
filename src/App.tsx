@@ -5779,6 +5779,203 @@ function ArtistSection({
   );
 }
 
+interface DoorDisplay {
+  count: number;
+  mostRecent: string;
+  rangeLabel: string;
+  patterns: { category: string; label: string; count: number; dates: string[] }[];
+  singles: { date: string; category: string; label: string; text: string }[];
+}
+
+const DOOR_CATEGORY_OPTIONS: [string, string][] = [
+  ["bags", "Bags"],
+  ["water", "Water bottles"],
+  ["id", "ID / age check"],
+  ["metal", "Metal check / wanding"],
+  ["food", "Outside food or drinks"],
+  ["cameras", "Cameras / recording"],
+  ["other", "Something else"],
+];
+
+// Attendee door reports (venue info stage 3): approved reports render
+// as evidence (count + dates), never as a verdict about the venue; a
+// "Was the door different?" form files a new report into the admin
+// review queue — nothing appears here until it is approved there.
+// No account and no submitter identity, by design.
+function DoorReportSection({
+  venue,
+  statedPolicy,
+}: {
+  venue: string;
+  statedPolicy: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [category, setCategory] = useState("bags");
+  const [happened, setHappened] = useState("");
+  const [showDate, setShowDate] = useState("");
+  const [stated, setStated] = useState(statedPolicy);
+  const [website, setWebsite] = useState(""); // honeypot; humans never see it
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const reportsQuery = useQuery({
+    queryKey: ["door-reports", venue],
+    queryFn: async (): Promise<DoorDisplay | null> => {
+      const res = await fetch(
+        `/api/saved?updates=door-reports&venue=${encodeURIComponent(venue)}`);
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return (data?.display as DoorDisplay) ?? null;
+    },
+    staleTime: 5 * 60_000,
+  });
+  const display = reportsQuery.data;
+  const submit = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/saved?updates=door-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          venue, category, happened: happened.trim(),
+          showDate, stated: stated.trim() || null, website,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        setError(
+          res.status === 429
+            ? "Too many reports just now — wait a bit and try again."
+            : res.status === 503
+              ? "Reports aren't available right now — try again later."
+              : data?.error?.message ??
+                "That didn't save on our end — try again in a moment.");
+        return;
+      }
+      setDone(true);
+    } catch {
+      setError("That didn't save on our end — try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const inputCls =
+    "min-h-11 w-full rounded-xl bg-white/10 px-3 py-2 text-sm text-white placeholder:text-[#8a8a8a] outline-none ring-[#1db954] focus:ring-2";
+  return (
+    <div className="mt-2">
+      {display && (
+        <div className="mt-1">
+          <p className="text-xs font-bold tracking-wide text-white uppercase">
+            Attendee door reports
+          </p>
+          <p className="mt-0.5 text-xs text-[#b3b3b3]">
+            {display.count} report{display.count === 1 ? "" : "s"} ·{" "}
+            {display.rangeLabel} · most recent {fmtDate(display.mostRecent)}
+          </p>
+          {display.patterns.map((p) => (
+            <p key={p.category} className="mt-1 text-sm text-[#b3b3b3]">
+              Reported at multiple shows — {p.label}: {p.count} reports (
+              {p.dates.map((d) => fmtDate(d)).join(", ")})
+            </p>
+          ))}
+          {display.singles.map((s, i) => (
+            <p key={`${s.date}-${i}`} className="mt-1 text-sm text-[#b3b3b3]">
+              One attendee's report — {fmtDate(s.date)} ({s.label}):{" "}
+              {s.text}
+            </p>
+          ))}
+        </div>
+      )}
+      {done ? (
+        <p className="mt-2 text-sm text-[#b3b3b3]">
+          Thanks — reports are reviewed before they appear here.
+        </p>
+      ) : open ? (
+        <div className="mt-2 space-y-2">
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold">What was different?</span>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className={inputCls}
+            >
+              {DOOR_CATEGORY_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value} className="bg-[#282828]">
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold">
+              What did the venue's policy say?
+            </span>
+            <input
+              value={stated}
+              onChange={(e) => setStated(e.target.value)}
+              placeholder="Not stated"
+              maxLength={300}
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold">
+              What actually happened at the door?
+            </span>
+            <textarea
+              value={happened}
+              onChange={(e) => setHappened(e.target.value)}
+              rows={3}
+              maxLength={500}
+              placeholder="e.g. My sealed water bottle was confiscated at the door"
+              className={inputCls}
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs font-bold">Show date</span>
+            <input
+              type="date"
+              required
+              value={showDate}
+              onChange={(e) => setShowDate(e.target.value)}
+              className={inputCls}
+            />
+          </label>
+          <input
+            type="text"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+            autoComplete="off"
+            tabIndex={-1}
+            aria-hidden="true"
+            className="hidden"
+          />
+          {error && (
+            <p role="alert" className="text-sm text-[#f15e6c]">{error}</p>
+          )}
+          <button
+            type="button"
+            disabled={busy || happened.trim().length < 20 || !showDate}
+            onClick={submit}
+            className="min-h-11 rounded-full bg-[#1db954] px-4 py-2 text-sm font-extrabold text-black transition hover:bg-[#1ed760] disabled:opacity-50"
+          >
+            {busy ? "Sending…" : "Send report for review"}
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="tap mt-1 text-sm font-bold text-white underline underline-offset-4"
+        >
+          Was the door different?
+        </button>
+      )}
+    </div>
+  );
+}
+
 function EventDetail({
   event,
   imageMap,
@@ -6640,6 +6837,12 @@ function EventDetail({
                     That is the venue's stated policy — door enforcement can
                     vary night to night.
                   </p>
+                )}
+                {venueInfo.doorPolicy && event.venue && (
+                  <DoorReportSection
+                    venue={event.venue}
+                    statedPolicy={venueInfo.doorPolicy}
+                  />
                 )}
               </div>
             )}
