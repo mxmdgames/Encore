@@ -110,6 +110,7 @@ import {
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
 import { eventSharePath, venuePagePath } from "./encore-share-url.js";
+import { poolVenueSiteSeed } from "./venue-pool-seed.js";
 import {
   hasAnySignup,
   peekPrompt,
@@ -3174,6 +3175,7 @@ export function App() {
           {openEvent ? (
             <EventDetail
               event={withVerified(withPrice(openEvent, priceMap), verifiedMap)}
+              poolEvents={baseEvents}
               imageMap={imageMap}
               saved={isSavedEvent(openEvent)}
               onBack={() => setOpenEvent(null)}
@@ -6151,6 +6153,7 @@ function VenueSearchNoteBlock({
 
 function EventDetail({
   event,
+  poolEvents,
   imageMap,
   saved,
   onBack,
@@ -6166,6 +6169,7 @@ function EventDetail({
   autoPlayPlaylist,
 }: {
   event: ConcertEvent;
+  poolEvents?: ConcertEvent[];
   anchorLabel?: string;
   imageMap: Record<string, string>;
   saved: boolean;
@@ -6477,8 +6481,20 @@ function EventDetail({
   // search-record note) lands in THIS open view. A failed read
   // (null data) polls on the same bound; a settled answer, with
   // or without info, stops the polling for good.
+  // Listing-pool site seed (fix #3, Route A): the clicked event's
+  // own venueUrl if it has one, else the best venueUrl any loaded
+  // event at the same venue carries — venueUrl is populated
+  // opportunistically by the listing lanes, so the venue's whole
+  // pool is a far stronger seed than the single clicked listing.
+  // The server re-validates the seed and re-checks the venue's
+  // identity on the fetched page; the seed only tells the crawl
+  // where to look.
+  const poolSiteSeed = useMemo(
+    () => poolVenueSiteSeed(poolEvents ?? [], event),
+    [poolEvents, event]);
+  const siteSeed = poolSiteSeed ?? event.venueUrl ?? null;
   const liveVenueInfoQuery = useQuery({
-    queryKey: ["venue-info", event.venue, event.venueUrl, event.city],
+    queryKey: ["venue-info", event.venue, siteSeed, event.city],
     enabled: Boolean(event.venue),
     staleTime: 5 * 60_000,
     refetchInterval: (query) => {
@@ -6493,7 +6509,7 @@ function EventDetail({
       const params = new URLSearchParams({
         updates: "venue-info", venue: event.venue!,
       });
-      if (event.venueUrl) params.set("site", event.venueUrl);
+      if (siteSeed) params.set("site", siteSeed);
       if (event.city) params.set("city", event.city);
       const res = await fetch(`/api/saved?${params.toString()}`);
       if (!res.ok) return null;
