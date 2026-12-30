@@ -441,6 +441,20 @@ function fmtDate(iso: string): string {
   return date.toLocaleDateString("en-US", opts);
 }
 
+// fmtDate takes a plain YYYY-MM-DD day. A full ISO timestamp (the
+// venue-info search record's `at`) must render as the VIEWER's
+// day: slicing the UTC date out of the timestamp presents a
+// Phoenix-evening search (2026-12-30T03:02Z = Dec 29 local) as
+// "Dec 30". Parse the instant and let toLocaleDateString apply
+// the viewer's own timezone.
+function fmtTimestampDate(isoTs: string): string {
+  const date = new Date(isoTs);
+  if (!Number.isFinite(date.getTime())) return "Date TBA";
+  const opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" };
+  if (date.getFullYear() !== new Date().getFullYear()) opts.year = "numeric";
+  return date.toLocaleDateString("en-US", opts);
+}
+
 function fmtTime(t: string | null): string | null {
   if (!t) return null;
   const [h = 0, min = 0] = t.split(":").map(Number);
@@ -6141,7 +6155,7 @@ function VenueSearchNoteBlock({
         {search.missing.length
           ? ` for its ${search.missing.join(", ")}`
           : ""}
-        {" "}on {fmtDate(search.at.slice(0, 10))} and couldn't find a
+        {" "}on {fmtTimestampDate(search.at)} and couldn't find a
         stated policy.
       </p>
       {venue && (
