@@ -150,7 +150,7 @@ export async function onRequestGet({ request, env, fetchImpl }) {
     // is the negative cache. Unconfigured store = registry only.
     const venue = url.searchParams.get("venue") ?? "";
     const store = updatesStore(env);
-    if (!store) return json({ ok: true, info: venueInfoFor(venue) });
+    if (!store) return json({ ok: true, info: venueInfoFor(venue), settled: true });
     let allowCrawl = true;
     try {
       const gate = await windowGate(store, request, "venue-info-crawl",
@@ -165,7 +165,7 @@ export async function onRequestGet({ request, env, fetchImpl }) {
     if (!result) {
       const info = await resolveVenueInfo(store, venue, fetchImpl)
         .catch(() => venueInfoFor(venue));
-      return json({ ok: true, info });
+      return json({ ok: true, info, settled: true });
     }
     return json({ ok: true, ...result });
   }
