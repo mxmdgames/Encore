@@ -6465,10 +6465,25 @@ function EventDetail({
   // data in when the read returns. The event's venueUrl seed is
   // passed as the official-site hint for non-registry venues (the
   // server re-validates it), and the city for the web search.
+  // SETTLING (2026-12-29 fix): a crawl triggered by another
+  // visitor's click (or one still running when this read was
+  // answered) comes back settled:false — the view keeps polling
+  // every 3s, bounded, until the crawl's outcome (info, or the
+  // search-record note) lands in THIS open view. A failed read
+  // (null data) polls on the same bound; a settled answer, with
+  // or without info, stops the polling for good.
   const liveVenueInfoQuery = useQuery({
     queryKey: ["venue-info", event.venue, event.venueUrl, event.city],
     enabled: Boolean(event.venue),
     staleTime: 5 * 60_000,
+    refetchInterval: (query) => {
+      const d = query.state.data;
+      if (d && d.settled !== false) return false;
+      const attempts =
+        (query.state.dataUpdateCount ?? 0) +
+        (query.state.fetchFailureCount ?? 0);
+      return attempts >= 10 ? false : 3000;
+    },
     queryFn: async () => {
       const params = new URLSearchParams({
         updates: "venue-info", venue: event.venue!,
@@ -6485,6 +6500,7 @@ function EventDetail({
           Partial<Record<"doorPolicy" | "agePolicy" | "adaAccess",
             VenueInfoSource>> | null,
         search: (data.search ?? null) as VenueSearchRecord | null,
+        settled: (data.settled ?? null) as boolean | null,
       };
     },
   });
