@@ -8,7 +8,7 @@ import {
   approvedDoorDisplay, doorReportsOff, storeDoorReport,
   validateDoorReport,
 } from "../../lib/door-reports.js";
-import { resolveVenueInfo, runVenueInfoCrawl } from "../../lib/venue-info.js";
+import { ensureVenueInfoForView, resolveVenueInfo, runVenueInfoCrawl } from "../../lib/venue-info.js";
 import {
   gatherSignals, isDuplicateShow, scoreVerification, storeClaim,
   venueSubmitOff,
@@ -134,16 +134,40 @@ export async function onRequestGet({ request, env, fetchImpl }) {
     return json({ ok: true, display });
   }
   if (action === "venue-info") {
-    // Public resolved venue info for one venue (layer 2): registry
-    // `info` merged under the human-approved crawler overlay from
-    // lib/venue-info.js. Pending/rejected candidates are never
-    // returned here. Unconfigured store = registry info only.
+    // Public resolved venue info for one venue: registry `info`
+    // merged under the click-crawled live list, merged under the
+    // human-approved overlay (lib/venue-info.js), with per-field
+    // provenance in `sources`. CLICK PATH (Kim, 2026-12-29): when
+    // the venue has no resolved door info and its crawl state is
+    // due, this read crawls THAT venue at that moment — its own
+    // site first, then a DuckDuckGo fallback for the fields the
+    // site could not produce — and the extracted statements
+    // display immediately while also entering the review queue
+    // (admin reject/unpublish retracts them). When both tiers
+    // find nothing, `search` carries the persisted search record
+    // so the client can show what was looked through. Repeat
+    // reads serve stored data only; the 45-day crawl-state window
+    // is the negative cache. Unconfigured store = registry only.
     const venue = url.searchParams.get("venue") ?? "";
     const store = updatesStore(env);
-    const info = store
-      ? await resolveVenueInfo(store, venue, fetchImpl).catch(() => venueInfoFor(venue))
-      : venueInfoFor(venue);
-    return json({ ok: true, info });
+    if (!store) return json({ ok: true, info: venueInfoFor(venue) });
+    let allowCrawl = true;
+    try {
+      const gate = await windowGate(store, request, "venue-info-crawl",
+        env, { limit: 60, windowSec: 3600 }, fetchImpl);
+      allowCrawl = Boolean(gate?.allowed);
+    } catch { allowCrawl = false; }
+    const result = await ensureVenueInfoForView(store, {
+      name: venue,
+      siteHint: url.searchParams.get("site"),
+      city: url.searchParams.get("city"),
+    }, { fetchImpl, env, allowCrawl }).catch(() => null);
+    if (!result) {
+      const info = await resolveVenueInfo(store, venue, fetchImpl)
+        .catch(() => venueInfoFor(venue));
+      return json({ ok: true, info });
+    }
+    return json({ ok: true, ...result });
   }
   if (action === "check") {
     // Daily cron only (vercel.json). Requires CRON_SECRET env;
