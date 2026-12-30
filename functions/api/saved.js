@@ -140,11 +140,12 @@ export async function onRequestGet({ request, env, fetchImpl }) {
     // provenance in `sources`. CLICK PATH (Kim, 2026-12-29): when
     // the venue has no resolved door info and its crawl state is
     // due, this read crawls THAT venue at that moment — its own
-    // site first, then a DuckDuckGo fallback for the fields the
-    // site could not produce — and the extracted statements
+    // site, the only source tier (there is no web-search
+    // fallback: no sanctioned search provider is configured) —
+    // and the extracted statements
     // display immediately while also entering the review queue
-    // (admin reject/unpublish retracts them). When both tiers
-    // find nothing, `search` carries the persisted search record
+    // (admin reject/unpublish retracts them). When the site
+    // finds nothing, `search` carries the persisted search record
     // so the client can show what was looked through. Repeat
     // reads serve stored data only; the 45-day crawl-state window
     // is the negative cache. Unconfigured store = registry only.
