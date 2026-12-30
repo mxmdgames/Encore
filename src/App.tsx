@@ -6111,6 +6111,7 @@ type VenueSearchRecord = {
   at: string;
   siteAttempted: boolean;
   webSearched: boolean;
+  webSearchBlocked?: boolean;
   missing: string[];
 };
 
@@ -6124,7 +6125,11 @@ function VenueSearchNoteBlock({
   const name = search.venue ?? venue ?? "this venue";
   const looked = [
     search.siteAttempted ? `checked ${name}'s official site` : null,
-    search.webSearched ? "searched the web" : null,
+    search.webSearched
+      ? search.webSearchBlocked
+        ? "tried a web search, but the search was blocked"
+        : "searched the web"
+      : null,
   ].filter(Boolean).join(" and ");
   return (
     <div className="mt-4 rounded-xl bg-[#181818] p-4">
