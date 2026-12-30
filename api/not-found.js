@@ -4,6 +4,7 @@ import { handleOut } from "../lib/out-click.js";
 import { SEO_ROUTES, VENUES, CITIES, cityForRoute, cityToday, renderSeoPage, renderSharePage, renderRobots, renderSitemap, render404, filterEvents, seoCacheControl, sitemapCacheControl, gateHeader } from "../lib/seo-pages.js";
 import { onRequestGet as sourceGet } from "../functions/api/source/[name].js";
 import { cacheStore, readCityCache, freshnessOf, PREWARM_SOURCES, refilterBody } from "../lib/city-cache.js";
+import { loadVenueInfoOverlay } from "../lib/venue-info.js";
 import { canonicalizeSourceQuery } from "../lib/source-canonical.js";
 // /out/* and SEO/share routes rewrite here (12/12 function cap);
 // other misses JSON 404.
@@ -114,13 +115,18 @@ async function handleSeo({request,env,waitUntil}){
     return new Response(renderSitemap(nowMs,passing,lastmod),{headers:{"Content-Type":"application/xml; charset=utf-8","Cache-Control":sitemapCacheControl(passing.size),"X-Encore-Seo-Gate":`passing=${passing.size}`}});
   }
   const slug=url.searchParams.get("slug");
+  // Approved venue-info overlay (layer 2): only venue renders need
+  // it; load failures degrade to registry info, never an error page.
+  const venueInfoOverlay=(seo==="venue"||seo==="venue-share")
+    ? await loadVenueInfoOverlay(cacheStore(env)).catch(()=>null)
+    : null;
   if(seo==="artist-share"||seo==="venue-share"){
     const citySlug=url.searchParams.get("city");
     const city=CITIES[citySlug];
     if(!city||!slug) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=3600"});
     const data=await cityEvents(env,city,request,waitUntil);
     const page=data&&renderSharePage({kind:seo==="artist-share"?"artist":"venue",citySlug,slug,
-      events:data.events,env,refreshedAtMs:data.refreshedAtMs,freshRefreshedAtMs:data.freshRefreshedAtMs,stale:data.stale,partial:data.partial,lanes:data.lanes});
+      events:data.events,env,refreshedAtMs:data.refreshedAtMs,freshRefreshedAtMs:data.freshRefreshedAtMs,stale:data.stale,partial:data.partial,lanes:data.lanes,venueInfoOverlay});
     if(!page) return htmlRes(render404(),{status:404,cache:"public, max-age=0, s-maxage=600",extra:noindexIf(false)});
     return htmlRes(page.html,{cache:seoCacheControl({indexable:false}),extra:noindexIf(false)});
   }
@@ -129,7 +135,7 @@ async function handleSeo({request,env,waitUntil}){
   const cityData=await cityEvents(env,city,request,waitUntil); const degraded=!cityData;
   const page=renderSeoPage({route:seo,slug,events:cityData?.events||[],env,degraded,
     refreshedAtMs:cityData?.refreshedAtMs??null,freshRefreshedAtMs:cityData?.freshRefreshedAtMs??null,
-    stale:Boolean(cityData?.stale),partial:Boolean(cityData?.partial),lanes:cityData?.lanes??null});
+    stale:Boolean(cityData?.stale),partial:Boolean(cityData?.partial),lanes:cityData?.lanes??null,venueInfoOverlay});
   return htmlRes(page.html,{cache:seoCacheControl({indexable:page.indexable,tonight:String(seo).endsWith("-tonight")}),
     extra:{...noindexIf(page.indexable),"X-Encore-Seo-Gate":gateHeader(page.gate)}});
 }

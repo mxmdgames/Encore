@@ -5989,9 +5989,13 @@ function DoorReportSection({
 function VenueInfoBlock({
   info,
   venue,
+  showDoorNote,
+  showDoorNoteSource,
 }: {
   info: NonNullable<ReturnType<typeof venueInfoFor>>;
   venue: string | null | undefined;
+  showDoorNote?: string | null;
+  showDoorNoteSource?: string | null;
 }) {
   return (
     <div className="mt-4 rounded-xl bg-[#181818] p-4">
@@ -6019,6 +6023,15 @@ function VenueInfoBlock({
           <p className="text-xs">
             That is the venue's stated policy — door enforcement can
             vary night to night.
+          </p>
+        )}
+        {showDoorNote && showDoorNote !== info.doorPolicy && (
+          <p>
+            <span className="font-bold text-white">For this show:</span>{" "}
+            {showDoorNote}
+            {showDoorNoteSource
+              ? ` — as listed by ${showDoorNoteSource}`
+              : ""}
           </p>
         )}
         {info.doorPolicy && venue && (
@@ -6340,7 +6353,24 @@ function EventDetail({
   const visibleInfo = detailProviders?.itunes ? info : null;
   // Verified venue info (registry, from the venue's own website only);
   // null for venues without verified info — the block simply doesn't render.
-  const venueInfo = venueInfoFor(event.venue);
+  const staticVenueInfo = venueInfoFor(event.venue);
+  // Layer 2 (2026-12-29): the live resolution merges human-approved
+  // crawler quotes (from the venue's own site) over the registry, so
+  // an approval goes live with no deploy. Static registry info is
+  // the fallback while the query is in flight or if it fails.
+  const liveVenueInfoQuery = useQuery({
+    queryKey: ["venue-info", event.venue],
+    enabled: Boolean(event.venue),
+    staleTime: 5 * 60_000,
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/saved?updates=venue-info&venue=${encodeURIComponent(event.venue!)}`);
+      if (!res.ok) return null;
+      const data = await res.json().catch(() => null);
+      return (data?.info ?? null) as ReturnType<typeof venueInfoFor>;
+    },
+  });
+  const venueInfo = liveVenueInfoQuery.data ?? staticVenueInfo;
   // This venue's page on the site (/venue/...), minted fail-closed
   // with the share-link rules; null when no page is known to exist,
   // in which case the header shows the venue name as plain text.
@@ -6585,7 +6615,25 @@ function EventDetail({
 
 
       <div className="px-4 pb-8 sm:px-6">
-        {venueInfo && <VenueInfoBlock info={venueInfo} venue={event.venue} />}
+        {venueInfo ? (
+          <VenueInfoBlock
+            info={venueInfo}
+            venue={event.venue}
+            showDoorNote={event.doorNote}
+            showDoorNoteSource={event.doorNoteSource}
+          />
+        ) : event.doorNote ? (
+          <div className="mt-4 rounded-xl bg-[#181818] p-4">
+            <h2 className="text-base font-bold">Good to know</h2>
+            <p className="mt-1.5 text-sm text-[#b3b3b3]">
+              <span className="font-bold text-white">For this show:</span>{" "}
+              {event.doorNote}
+              {event.doorNoteSource
+                ? ` — as listed by ${event.doorNoteSource}`
+                : ""}
+            </p>
+          </div>
+        ) : null}
         {multiArtist ? (
           <>
 

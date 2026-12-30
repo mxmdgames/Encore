@@ -1,12 +1,14 @@
 import { apiError, json } from "../../lib/http.js";
 import {
   handleAdminDoorReview, handleAdminQueue, handleAdminReview,
-  handleAdminStats, handleAdminSubscribers,
+  handleAdminStats, handleAdminSubscribers, handleAdminVenueInfoCrawl,
+  handleAdminVenueInfoReview,
 } from "../../lib/admin-stats.js";
 import {
   approvedDoorDisplay, doorReportsOff, storeDoorReport,
   validateDoorReport,
 } from "../../lib/door-reports.js";
+import { resolveVenueInfo, runVenueInfoCrawl } from "../../lib/venue-info.js";
 import {
   gatherSignals, isDuplicateShow, scoreVerification, storeClaim,
   venueSubmitOff,
@@ -19,6 +21,7 @@ import { validSourceBucket } from "../../lib/source-bucket.js";
 import { isBotUserAgent } from "../../lib/out-click.js";
 import { getSourceEvents } from "../../lib/zz-source-adapters.js";
 import { runDiscovery } from "../../lib/venue-discovery.js";
+import { venueInfoFor } from "../../lib/venue-calendars.js";
 import {
   storeSubmission, validateClaim, validateSubmission,
 } from "../../lib/submit-show.js";
@@ -130,6 +133,18 @@ export async function onRequestGet({ request, env, fetchImpl }) {
       .catch(() => null);
     return json({ ok: true, display });
   }
+  if (action === "venue-info") {
+    // Public resolved venue info for one venue (layer 2): registry
+    // `info` merged under the human-approved crawler overlay from
+    // lib/venue-info.js. Pending/rejected candidates are never
+    // returned here. Unconfigured store = registry info only.
+    const venue = url.searchParams.get("venue") ?? "";
+    const store = updatesStore(env);
+    const info = store
+      ? await resolveVenueInfo(store, venue, fetchImpl).catch(() => venueInfoFor(venue))
+      : venueInfoFor(venue);
+    return json({ ok: true, info });
+  }
   if (action === "check") {
     // Daily cron only (vercel.json). Requires CRON_SECRET env;
     // Vercel cron sends it as a Bearer token. Never public.
@@ -182,7 +197,18 @@ export async function onRequestGet({ request, env, fetchImpl }) {
             return events;
           },
         }).catch(() => ({ skipped: "run_failed" }));
-      return json({ ok: true, ...stats, cache, ...usage, discovery });
+      // Venue info crawl (lib/venue-info.js, layer 2): on-need only
+      // (Kim, 2026-12-29) — this daily run touches just the venues
+      // that are DUE (never attempted, or last attempt older than
+      // the 45-day staleness window), capped per run so a backlog
+      // drains incrementally. It never runs on page load; reads
+      // serve registry + approved overlay only. Nothing the crawl
+      // finds auto-publishes: verbatim quotes queue for review.
+      const venueInfo = stats.timedOut
+        ? { skipped: "checker_time_budget" }
+        : await runVenueInfoCrawl({ store, env, limit: 36 })
+          .catch(() => ({ skipped: "run_failed" }));
+      return json({ ok: true, ...stats, cache, ...usage, discovery, venueInfo });
     } catch {
       return apiError(502, "check_failed", "Check failed");
     }
@@ -293,6 +319,14 @@ export async function onRequestPost({ request, env, fetchImpl }) {
   if (action === "admin-door-review") {
     const body = await request.json().catch(() => ({}));
     return handleAdminDoorReview({ request, env, fetchImpl, body });
+  }
+  if (action === "admin-venue-info-review") {
+    const body = await request.json().catch(() => ({}));
+    return handleAdminVenueInfoReview({ request, env, fetchImpl, body });
+  }
+  if (action === "admin-venue-info-crawl") {
+    const body = await request.json().catch(() => ({}));
+    return handleAdminVenueInfoCrawl({ request, env, fetchImpl, body });
   }
   if (action === "door-report") {
     // Attendee door report (stage 3): lands in the admin review

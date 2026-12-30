@@ -13,6 +13,8 @@ export interface CalendarEventInput {
   state?: string | null;
   artists?: Array<string | { name: string }>;
   ageRestriction?: string | null;
+  doorNote?: string | null;
+  doorNoteSource?: string | null;
   url?: string | null;
   isResale?: boolean;
   cancelled?: boolean;
