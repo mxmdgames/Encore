@@ -199,6 +199,11 @@ export function mergeEvents(a, b) {
   // an affirmative not-sold-out claim neither source made.
   const soldOutDonor = winner.soldOut === true ? winner
     : loser.soldOut === true ? loser : null;
+  // Age policy likewise carries its donor: the winner's source-stated
+  // policy wins; a silent winner takes the loser's stated one. Null when
+  // neither source stated one — never invented.
+  const ageDonor = winner.ageRestriction ? winner
+    : loser.ageRestriction ? loser : null;
   // Credited-source union (zz-coverage-persource-spec §3.2): internal
   // _srcs tags the shim stamps at envelope admission (envelope lane,
   // never the row's own source string) union across winner/loser so a
@@ -245,6 +250,8 @@ export function mergeEvents(a, b) {
     soldOut: soldOutDonor ? true
       : winner.soldOut === false || loser.soldOut === false ? false : null,
     soldOutSource: soldOutDonor ? soldOutDonor.soldOutSource ?? null : null,
+    ageRestriction: ageDonor ? ageDonor.ageRestriction : null,
+    ageRestrictionSource: ageDonor ? ageDonor.ageRestrictionSource ?? null : null,
   };
 }
 

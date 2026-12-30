@@ -47,6 +47,7 @@ import { affiliateHref, anyAffiliate, AFFILIATE_CONFIG, PAID_LINK_DISCLOSURE, ou
 import { countEvent, sourceBucket } from "./encore-count.js";
 import { imageSrcSet } from "./encore-image.js";
 import { SOCIAL_LINKS } from "../lib/encore-social.js";
+import { venueInfoFor } from "../lib/venue-calendars.js";
 import { fmtAsOf } from "./encore-asof.js";
 import {
   distanceBadge, radiusClause, radiusCountLine, radiusSentence,
@@ -5488,6 +5489,11 @@ function EventCard({
             {genre}
           </span>
         )}
+        {event.ageRestriction && (
+          <span className="mt-1 ml-1 inline-block rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-bold text-[#e5e5e5]">
+            {event.ageRestriction}
+          </span>
+        )}
         {event.isFestival && (event.lineupCount ?? lineupCount) >= 2 ? (
           <span className="mt-0.5 block truncate text-xs text-[#b3b3b3]">
             {event.lineupCount ?? lineupCount} acts listed
@@ -6079,6 +6085,9 @@ function EventDetail({
   // Provider-derived artist info (genre/albums/links) renders only
   // when its provider is known on — cached info must not outlive a kill.
   const visibleInfo = detailProviders?.itunes ? info : null;
+  // Verified venue info (registry, from the venue's own website only);
+  // null for venues without verified info — the block simply doesn't render.
+  const venueInfo = venueInfoFor(event.venue);
   const singleLabel = `${event.artist} sampler`;
   const isSingleQueue = nowPlaying?.event.id === event.id && nowPlaying.label === singleLabel;
 
@@ -6180,6 +6189,14 @@ function EventDetail({
                     ? "Resale listing on StubHub · price not listed until you open the ticket page"
                     : `Listed on ${event.source}${ticketVia} · price not listed until you open the ticket page`}
             </p>
+            {event.ageRestriction && (
+              <p className="mt-1 text-sm text-[#b3b3b3]">
+                Age restriction: {event.ageRestriction}
+                {event.ageRestrictionSource
+                  ? ` (as listed by ${event.ageRestrictionSource})`
+                  : ""}
+              </p>
+            )}
             <p role="status" className="mt-1 text-sm font-bold">
               {verifyQuery.isPending ? (
                 <span className="text-[#b3b3b3]">Checking availability…</span>
@@ -6592,11 +6609,40 @@ function EventDetail({
 
         {!multiArtist && <ListenMore artist={event.artist} />}
         {(visibleInfo?.genre ||
+          venueInfo ||
           mapsLinks(event) ||
           isPlaceholderVenue(event.venue) ||
           (event.priceUrl && event.price !== null && event.priceSource)) && (
           <div className="mt-10">
             <h2 className="text-lg font-bold">Venue &amp; links</h2>
+            {venueInfo && (
+              <div className="mt-2 space-y-1 text-sm text-[#b3b3b3]">
+                {venueInfo.agePolicy && (
+                  <p>
+                    <span className="font-bold text-white">Age policy:</span>{" "}
+                    {venueInfo.agePolicy} — as stated by the venue
+                  </p>
+                )}
+                {venueInfo.doorPolicy && (
+                  <p>
+                    <span className="font-bold text-white">At the door:</span>{" "}
+                    {venueInfo.doorPolicy}
+                  </p>
+                )}
+                {venueInfo.adaAccess && (
+                  <p>
+                    <span className="font-bold text-white">Accessibility:</span>{" "}
+                    {venueInfo.adaAccess}
+                  </p>
+                )}
+                {venueInfo.doorPolicy && (
+                  <p className="text-xs">
+                    That is the venue's stated policy — door enforcement can
+                    vary night to night.
+                  </p>
+                )}
+              </div>
+            )}
             {visibleInfo?.genre && (
               <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
                 <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-bold">
