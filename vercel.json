@@ -8,6 +8,13 @@
     "iad1"
   ],
   "trailingSlash": false,
+  "redirects": [
+    {
+      "source": "/venue/washington-dc/sax-restaurant-and-lounge",
+      "destination": "/washington-dc",
+      "permanent": true
+    }
+  ],
   "functions": {
     "api/**/*.js": {
       "maxDuration": 30
