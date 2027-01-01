@@ -120,6 +120,50 @@ test("dedupe: same show across sources still merges to 1", () => {
   assert.equal(out[0].price, 42);
 });
 
+// --- Venue-name containment (2027-01-01): one room, short + long name ---
+test("dedupe: truncated venue name merges into the full one (Roosevelt)", () => {
+  // Live Phoenix 2027-01-01: Songkick "Roosevelt Row Marketplace" vs
+  // JamBase "Roosevelt", same Will Clarke 4 PM show listed twice.
+  // Token Jaccard is 1/3 (< 0.4); containment is what makes them one.
+  const out = dedupeEvents([
+    show({ id: "sk:1", artist: "Will Clarke", name: "Will Clarke", artists: ["Will Clarke"],
+      venue: "Roosevelt Row Marketplace", date: "2027-01-01", time: "16:00",
+      url: "https://www.songkick.com/concerts/43553353-will-clarke-at-roosevelt-row-marketplace" }),
+    show({ id: "jb:2", source: "JamBase", artist: "Will Clarke", name: "Will Clarke",
+      artists: ["Will Clarke"], venue: "Roosevelt", date: "2027-01-01", time: "16:00",
+      url: "https://www.jambase.com/show/will-clarke-roosevelt-20270101",
+      ticketSource: "JamBase" }),
+  ]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].venue, "Roosevelt Row Marketplace");
+  const urls = [out[0].url, out[0].altUrl].sort();
+  assert.deepEqual(urls, [
+    "https://www.jambase.com/show/will-clarke-roosevelt-20270101",
+    "https://www.songkick.com/concerts/43553353-will-clarke-at-roosevelt-row-marketplace",
+  ]);
+  assert.equal(out[0].altTicketSource, "JamBase");
+});
+
+test("dedupe: containment does not over-merge different rooms", () => {
+  // Same artist, same time, genuinely different venue: stays 2.
+  const two = dedupeEvents([
+    show({ id: "sk:1", artist: "Will Clarke", name: "Will Clarke", artists: ["Will Clarke"],
+      venue: "Roosevelt Row Marketplace", date: "2027-01-01", time: "16:00" }),
+    show({ id: "jb:2", source: "JamBase", artist: "Will Clarke", name: "Will Clarke",
+      artists: ["Will Clarke"], venue: "Valley Bar", date: "2027-01-01", time: "16:00" }),
+  ]);
+  assert.equal(two.length, 2);
+  // Near-miss name sharing one token but no containment and weak
+  // Jaccard ("Row House" vs "Roosevelt Row Marketplace"): stays 2.
+  const nearMiss = dedupeEvents([
+    show({ id: "sk:1", artist: "Will Clarke", name: "Will Clarke", artists: ["Will Clarke"],
+      venue: "Roosevelt Row Marketplace", date: "2027-01-01", time: "16:00" }),
+    show({ id: "jb:2", source: "JamBase", artist: "Will Clarke", name: "Will Clarke",
+      artists: ["Will Clarke"], venue: "Row House", date: "2027-01-01", time: "16:00" }),
+  ]);
+  assert.equal(nearMiss.length, 2);
+});
+
 // --- Hybrid price tuple atomicity (zz-hybrid-record-1900 H1/H2/B1) ---
 test("hybrid T1: loser Dice tuple travels whole onto Songkick winner", () => {
   const m = mergeEvents(ev(), ev({ source: "Dice", price: 42, priceSource: "Dice",

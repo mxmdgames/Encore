@@ -175,6 +175,19 @@ export function mergeEvents(a, b) {
     ? winner : loser;
   const locality = place;
   const venueDonor = place;
+  // Contained-name preference: when the two venue strings are one
+  // room under a short and a long name (token containment, same city),
+  // the merged record carries the more specific name — "Roosevelt
+  // Row Marketplace", not "Roosevelt" — whichever record won the
+  // place tuple. City/state still come from the place donor (the
+  // records agree on locality by construction of this check).
+  const mergedVenue =
+    typeof loser.venue === "string" && typeof winner.venue === "string" &&
+    loser.venue.length > winner.venue.length &&
+    norm(winner.city) === norm(loser.city) &&
+    venueSimilar(venueTokens(winner.venue), venueTokens(loser.venue))
+      ? loser.venue
+      : venueDonor.venue;
   // Lineup union + monotonic festival patch (1800 sections 4/5); the core's
   // scoped title rule replaces the old post-hoc name/artist filter, so a
   // detected festival's real headliner survives. Transplants below never
@@ -224,16 +237,30 @@ export function mergeEvents(a, b) {
     [a, b].flatMap((e) => (Array.isArray(e._srcs) ? e._srcs : []))
       .filter((s) => typeof s === "string" && s !== ""),
   )];
+  // Alternate ticket link: a distinct losing ticket URL survives the
+  // merge as a labeled alternate instead of being dropped (the SEO
+  // dedupe in lib/seo-pages.js keeps the same pair of fields). An alt
+  // minted by an earlier merge carries through. Absent when there is
+  // no second link — never fabricated.
+  const altTicket =
+    loser.url && loser.url !== ticketUrl
+      ? { altUrl: loser.url, altTicketSource: loser.ticketSource ?? loser.source ?? null }
+      : winner.altUrl && winner.altUrl !== ticketUrl
+        ? { altUrl: winner.altUrl, altTicketSource: winner.altTicketSource ?? null }
+        : loser.altUrl && loser.altUrl !== ticketUrl
+          ? { altUrl: loser.altUrl, altTicketSource: loser.altTicketSource ?? null }
+          : null;
   return {
     ...merged,
     _srcs: srcs,
     url: ticketUrl,
     ticketSource,
+    ...(altTicket ?? {}),
     image: imageRank(loser.image) > imageRank(winner.image)
       ? loser.image : winner.image ?? loser.image,
     time: winner.time ?? loser.time,
     endDate: winner.endDate ?? loser.endDate,
-    venue: venueDonor.venue ?? null,
+    venue: mergedVenue ?? null,
     city: locality.city ?? null,
     state: locality.state ?? null,
     lat: geo ? geo.lat : null,
@@ -273,6 +300,24 @@ const venueTokens = (v) =>
   isPlaceholderVenue(v) ? new Set()
   : new Set(norm(v).split(" ").filter((t) => t.length > 2 && !["the","music","theatre","theater","hall","center","centre","arena","stadium","pavilion","amphitheatre","amphitheater"].includes(t)));
 
+// Venue-name similarity for dedupe: token Jaccard >= 0.4, OR full
+// containment — every token of the shorter name appears in the
+// longer ("Roosevelt" inside "Roosevelt Row Marketplace": JamBase
+// truncates to the short name where Songkick carries the full one,
+// and 1/3 Jaccard fell under the threshold, splitting one show into
+// two listings, 2027-01-01). Containment is only ever consulted
+// where artist + date + near start time already agree (pass 1
+// compatible / pass 2's artist checks), so it cannot pull two
+// different shows together on its own.
+const venueSimilar = (vt1, vt2) => {
+  if (!vt1.size || !vt2.size) return false;
+  const [small, large] = vt1.size <= vt2.size ? [vt1, vt2] : [vt2, vt1];
+  if ([...small].every((t) => large.has(t))) return true;
+  const inter = [...vt1].filter((t) => vt2.has(t)).length;
+  const union = new Set([...vt1, ...vt2]).size;
+  return union > 0 && inter / union >= 0.4;
+};
+
 export function dedupeEvents(events) {
   // Pass 1: same artist+date is necessary but NOT sufficient — two real
   // shows that night (different venue, matinee+evening, different city)
@@ -299,11 +344,7 @@ export function dedupeEvents(events) {
       return Boolean(ca) && ca === cb;
     }
     if (norm(canonicalVenueName(a.venue)) === norm(canonicalVenueName(b.venue))) return true;
-    const vt1 = venueTokens(a.venue);
-    const vt2 = venueTokens(b.venue);
-    const inter = [...vt1].filter((t) => vt2.has(t)).length;
-    const union = new Set([...vt1, ...vt2]).size;
-    return union > 0 && inter / union >= 0.4;
+    return venueSimilar(venueTokens(a.venue), venueTokens(b.venue));
   };
   // Widened identity key (artifact parity, zz-eventbrite/dice-state-1725):
   // artist|date|venue|90-min bucket|city|state. An exact-key survivor is
@@ -375,11 +416,7 @@ export function dedupeEvents(events) {
           new Set(norm(x.name).split(" ").filter((t) => t.length >= 4 && !GENERIC.has(t)));
         const nt1 = nameTokens(m);
         if ([...nameTokens(e)].some((t) => nt1.has(t))) return true;
-        const vt1 = venueTokens(m.venue);
-        const vt2 = venueTokens(e.venue);
-        const inter = [...vt1].filter((t) => vt2.has(t)).length;
-        const union = new Set([...vt1, ...vt2]).size;
-        if (union > 0 && inter / union >= 0.4) {
+        if (venueSimilar(venueTokens(m.venue), venueTokens(e.venue))) {
           const mActs = new Set((m.artists ?? []).map(stripThe));
           if ((e.artists ?? []).some((a) => mActs.has(stripThe(a)))) return true;
           if (mActs.has(stripThe(e.artist)) || (e.artists ?? []).some((a) => stripThe(a) === stripThe(m.artist))) return true;
@@ -397,11 +434,7 @@ export function dedupeEvents(events) {
         };
         if (Math.abs(toMin(m.time) - toMin(e.time)) > 90) return false;
       }
-      const vt1 = venueTokens(m.venue);
-      const vt2 = venueTokens(e.venue);
-      const inter = [...vt1].filter((t) => vt2.has(t)).length;
-      const union = new Set([...vt1, ...vt2]).size;
-      if (union === 0 || inter / union < 0.4) return false;
+      if (!venueSimilar(venueTokens(m.venue), venueTokens(e.venue))) return false;
       const at1 = new Set(artistTokens(m.artist));
       if (artistTokens(e.artist).some((t) => at1.has(t))) return true;
       const mArtists = new Set((m.artists ?? []).map(stripThe));
