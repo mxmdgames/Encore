@@ -11,6 +11,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import {
 CalendarDays,
 ChevronDown,
+Code2,
 ChevronLeft,
 ChevronRight,
 Disc3,
@@ -109,7 +110,7 @@ import {
   whenRange,
 } from "./encore-tonight.js";
 import { orderFullFirst, sprinkleMix } from "./encore-track-order.js";
-import { eventSharePath, venuePagePath } from "./encore-share-url.js";
+import { embedSnippetFor, eventSharePath, venuePagePath } from "./encore-share-url.js";
 import { poolVenueSiteSeed } from "./venue-pool-seed.js";
 import {
   hasAnySignup,
@@ -2715,6 +2716,21 @@ export function App() {
       copiedToast: "Playlist link copied — send it to anyone." });
   }
 
+  // Embed this player: copy the iframe snippet for this event's
+  // share target (lib/embed-player.js renders the framed page).
+  // Fail-closed like the share path — no valid share page, no
+  // snippet, and the detail view hides the option entirely.
+  async function copyEmbedCode(event: ConcertEvent) {
+    const snippet = embedSnippetFor(event, place, isPlaceholderVenue);
+    if (!snippet) return;
+    try {
+      await navigator.clipboard.writeText(snippet);
+      setToast("Embed code copied — paste it on any site.");
+    } catch {
+      setToast("Couldn't copy the embed code — try again.");
+    }
+  }
+
   function togglePlayPause() {
     // Pause/resume is a newer intent than any pending card fetch.
     ++cardFetchGenRef.current;
@@ -3208,6 +3224,7 @@ export function App() {
               onProvidersSeen={noteProviders}
               anchorLabel={view === "saved" ? undefined : place.label}
               onSharePlaylist={() => void shareEventPlaylist(openEvent)}
+              onEmbedPlayer={embedSnippetFor(openEvent, place, isPlaceholderVenue) ? () => void copyEmbedCode(openEvent) : undefined}
               autoPlayPlaylist={sharedAutoPlay}
             />
           ) : view === "saved" ? (
@@ -6183,6 +6200,7 @@ function EventDetail({
   anchorLabel,
   onVerified,
   onSharePlaylist,
+  onEmbedPlayer,
   autoPlayPlaylist,
 }: {
   event: ConcertEvent;
@@ -6199,6 +6217,7 @@ function EventDetail({
   providers?: ProviderFlags | null;
   onProvidersSeen?: (providers: unknown) => void;
   onSharePlaylist?: () => void;
+  onEmbedPlayer?: () => void;
   autoPlayPlaylist?: boolean;
 }) {
   const [lineupOverride, setLineupOverride] = useState<{
@@ -6765,6 +6784,16 @@ function EventDetail({
                 className="flex max-w-full items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-white/20"
               >
                 <Share2 size={16} className="shrink-0" /> Share playlist
+              </button>
+            )}
+            {onEmbedPlayer && (
+              <button
+                type="button"
+                onClick={onEmbedPlayer}
+                aria-label="Embed this player — copy the embed code"
+                className="flex max-w-full items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-bold whitespace-nowrap transition hover:bg-white/20"
+              >
+                <Code2 size={16} className="shrink-0" /> Embed this player
               </button>
             )}
           </div>
