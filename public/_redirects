@@ -38,6 +38,9 @@
 /washington-dc/this-weekend /api/not-found?seo=washington-dc-weekend 200
 /artist/:city/:slug /api/not-found?seo=artist-share&city=:city&slug=:slug 200
 /venue/:city/:slug /api/not-found?seo=venue-share&city=:city&slug=:slug 200
+/embed/artist/:city/:slug /api/not-found?seo=embed-artist&city=:city&slug=:slug 200
+/embed/venue/:city/:slug /api/not-found?seo=embed-venue&city=:city&slug=:slug 200
+/api/oembed /api/not-found?oembed=1 200
 /venue/:slug /api/not-found?seo=venue&slug=:slug 200
 /robots.txt /api/not-found?seo=robots 200
 /sitemap.xml /api/not-found?seo=sitemap 200
