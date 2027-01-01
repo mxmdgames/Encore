@@ -102,6 +102,19 @@ export function eventSharePath(event, place, isPlaceholderVenue, todayIso) {
   return null;
 }
 
+// Embed player snippet for an event: the iframe third-party sites
+// paste to embed this event's artist/venue player. Fail-closed
+// exactly like eventSharePath — the embed route only exists where
+// a share page exists (same city/slug/window/generic gates), so a
+// null share path mints no snippet. The snippet format is shared
+// with the oEmbed endpoint (lib/embed-player.js embedIframeHtml);
+// src/encore-share-url.test.mjs pins the two together.
+export function embedSnippetFor(event, place, isPlaceholderVenue, todayIso) {
+  const path = eventSharePath(event, place, isPlaceholderVenue, todayIso);
+  if (!path) return null;
+  return `<iframe src="https://encoreroo.com/embed${path}" width="100%" height="166" frameborder="0" allow="autoplay; encrypted-media" title="Encore player"></iframe>`;
+}
+
 // Curated venue pages (lib/seo-pages.js VENUES): the bare
 // /venue/<slug> route renders for every curated slug regardless of
 // current listings — only an unknown slug 404s. Mirror of that map

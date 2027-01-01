@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { slugifyName, seoCitySlug, eventSharePath, venuePagePath } from "./encore-share-url.js";
+import { slugifyName, seoCitySlug, eventSharePath, venuePagePath, embedSnippetFor } from "./encore-share-url.js";
 import { slugify } from "../lib/seo-pages.js";
 
 test("slugifyName matches server slugify exactly", () => {
@@ -46,6 +46,23 @@ test("eventSharePath artist first, venue fallback, fail-closed", () => {
   assert.equal(eventSharePath({ date: "2026-12-19", artist: "Test Act", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
   assert.equal(eventSharePath({date:"2026-12-21",artist:"Dom Flemons",venue:"191 Toole",city:"Tucson",state:"AZ"},{city:"Phoenix",state:"AZ"},undefined,"2026-12-22"),"/artist/tucson/dom-flemons");
   for(const n of ["Christmas Lights","Ladies Night","Paint and Sip Night","Craft Fair","Volunteer Training"]) assert.equal(eventSharePath({date:"2026-12-23",artist:n,venue:"Rialto Theatre"},tucson,undefined,"2026-12-21"),null,n);
+});
+
+test("embedSnippetFor mints the iframe snippet only for a valid share target", () => {
+  const tucson = { city: "Tucson", state: "AZ" };
+  assert.equal(
+    embedSnippetFor({ date: "2026-12-23", artist: "Dom Flemons", venue: "191 Toole" }, tucson, undefined, "2026-12-21"),
+    '<iframe src="https://encoreroo.com/embed/artist/tucson/dom-flemons" width="100%" height="166" frameborder="0" allow="autoplay; encrypted-media" title="Encore player"></iframe>');
+  // Generic artist falls back to the venue embed, like the share path.
+  assert.equal(
+    embedSnippetFor({ date: "2026-12-23", artist: "Phoenix", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"),
+    '<iframe src="https://encoreroo.com/embed/venue/tucson/rialto-theatre" width="100%" height="166" frameborder="0" allow="autoplay; encrypted-media" title="Encore player"></iframe>');
+  // Fail-closed: unknown city, non-concert, out-of-window, no event.
+  assert.equal(embedSnippetFor({ date: "2026-12-23", artist: "Test Act", venue: "Some Room" },
+    { city: "Austin", state: "TX" }, undefined, "2026-12-21"), null);
+  assert.equal(embedSnippetFor({ date: "2026-12-23", artist: "Trivia Night", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
+  assert.equal(embedSnippetFor({ date: "2027-06-01", artist: "Test Act", venue: "Rialto Theatre" }, tucson, undefined, "2026-12-21"), null);
+  assert.equal(embedSnippetFor(null, tucson), null);
 });
 
 test("venuePagePath curated bare slug, dynamic fallback, fail-closed", () => {

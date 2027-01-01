@@ -7,6 +7,12 @@ export function eventSharePath(
   isPlaceholderVenue?: (venue: string) => boolean,
   todayIso?: string,
 ): string | null;
+export function embedSnippetFor(
+  event: { artist?: unknown; venue?: unknown; name?: unknown; date?: unknown; city?: unknown; state?: unknown } | null | undefined,
+  place: { city?: unknown; state?: unknown } | null | undefined,
+  isPlaceholderVenue?: (venue: string) => boolean,
+  todayIso?: string,
+): string | null;
 export function venuePagePath(
   event: { artist?: unknown; venue?: unknown; name?: unknown; date?: unknown; city?: unknown; state?: unknown } | null | undefined,
   place: { city?: unknown; state?: unknown } | null | undefined,
