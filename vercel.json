@@ -182,6 +182,18 @@
       "destination": "/api/not-found?seo=venue-share&city=:city&slug=:slug"
     },
     {
+      "source": "/embed/artist/:city/:slug",
+      "destination": "/api/not-found?seo=embed-artist&city=:city&slug=:slug"
+    },
+    {
+      "source": "/embed/venue/:city/:slug",
+      "destination": "/api/not-found?seo=embed-venue&city=:city&slug=:slug"
+    },
+    {
+      "source": "/api/oembed",
+      "destination": "/api/not-found?oembed=1"
+    },
+    {
       "source": "/venue/:slug",
       "destination": "/api/not-found?seo=venue&slug=:slug"
     },
@@ -449,6 +461,35 @@
         {
           "key": "Cross-Origin-Resource-Policy",
           "value": "same-site"
+        },
+        {
+          "key": "X-DNS-Prefetch-Control",
+          "value": "off"
+        }
+      ]
+    },
+    {
+      "source": "/embed/(.*)",
+      "headers": [
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=31536000; includeSubDomains"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; frame-src https://w.soundcloud.com https://bandcamp.com; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors *; upgrade-insecure-requests"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), payment=(), usb=(), serial=(), bluetooth=(), geolocation=(), autoplay=(self \"https://w.soundcloud.com\" \"https://bandcamp.com\"), fullscreen=(self)"
         },
         {
           "key": "X-DNS-Prefetch-Control",
