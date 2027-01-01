@@ -1,7 +1,8 @@
-import { apiError } from "../lib/http.js";
+import { apiError, json } from "../lib/http.js";
 import { adapt } from "../lib/vercel-adapter.js";
 import { handleOut } from "../lib/out-click.js";
-import { SEO_ROUTES, VENUES, CITIES, cityForRoute, cityToday, renderSeoPage, renderSharePage, renderRobots, renderSitemap, render404, filterEvents, seoCacheControl, sitemapCacheControl, gateHeader } from "../lib/seo-pages.js";
+import { SEO_ROUTES, VENUES, CITIES, cityForRoute, cityToday, renderSeoPage, renderSharePage, renderRobots, renderSitemap, render404, filterEvents, seoCacheControl, sitemapCacheControl, gateHeader, resolveShareTarget } from "../lib/seo-pages.js";
+import { renderEmbedPage, parseOembedTarget, buildOembed, embedResponseHeaders } from "../lib/embed-player.js";
 import { onRequestGet as sourceGet } from "../functions/api/source/[name].js";
 import { cacheStore, readCityCache, freshnessOf, PREWARM_SOURCES, refilterBody } from "../lib/city-cache.js";
 import { loadVenueInfoOverlay } from "../lib/venue-info.js";
@@ -120,6 +121,20 @@ async function handleSeo({request,env,waitUntil}){
   const venueInfoOverlay=(seo==="venue"||seo==="venue-share")
     ? await loadVenueInfoOverlay(cacheStore(env)).catch(()=>null)
     : null;
+  if(seo==="embed-artist"||seo==="embed-venue"){
+    // Embeddable player pages: same fail-closed resolution as the
+    // share pages, but the response carries the embed CSP
+    // (frame-ancestors *) so any site may frame it. Only /embed/*
+    // gets that policy — see lib/embed-player.js.
+    const citySlug=url.searchParams.get("city");
+    const city=CITIES[citySlug];
+    if(!city||!slug) return htmlRes(render404(),{status:404,cache:"no-store",extra:embedResponseHeaders()});
+    const data=await cityEvents(env,city,request,waitUntil);
+    const page=data&&renderEmbedPage({kind:seo==="embed-artist"?"artist":"venue",citySlug,slug,
+      events:data.events,refreshedAtMs:data.refreshedAtMs});
+    if(!page) return htmlRes(render404(),{status:404,cache:"no-store",extra:embedResponseHeaders()});
+    return htmlRes(page.html,{cache:seoCacheControl({indexable:false}),extra:embedResponseHeaders()});
+  }
   if(seo==="artist-share"||seo==="venue-share"){
     const citySlug=url.searchParams.get("city");
     const city=CITIES[citySlug];
@@ -139,10 +154,26 @@ async function handleSeo({request,env,waitUntil}){
   return htmlRes(page.html,{cache:seoCacheControl({indexable:page.indexable,tonight:String(seo).endsWith("-tonight")}),
     extra:{...noindexIf(page.indexable),"X-Encore-Seo-Gate":gateHeader(page.gate)}});
 }
+// oEmbed 1.0 provider endpoint (rewritten here from /api/oembed —
+// the 12/12 function cap forbids a new api/ file). Only the share
+// URL shapes the site itself mints validate, and the target must
+// resolve against the live pool exactly like the share page;
+// anything else is a JSON 404, never a guessed embed.
+async function handleOembed({request,env,waitUntil}){
+  const url=new URL(request.url);
+  const target=parseOembedTarget(url.searchParams.get("url"));
+  if(!target) return apiError(404,"not_found","No embeddable Encore page for that URL");
+  const city=CITIES[target.citySlug];
+  const data=city?await cityEvents(env,city,request,waitUntil):null;
+  const resolved=data&&resolveShareTarget({kind:target.kind,citySlug:target.citySlug,slug:target.slug,events:data.events});
+  if(!resolved) return apiError(404,"not_found","No embeddable Encore page for that URL");
+  return json(buildOembed(target,resolved),{cache:"public, max-age=0, s-maxage=3600, stale-while-revalidate=86400"});
+}
 export default adapt({
   onRequest: (ctx) => {
     const p=new URL(ctx.request.url).searchParams;
     if(p.has("out_seller")) return handleOut(ctx);
+    if(p.has("oembed")) return handleOembed(ctx);
     if(p.has("seo")) return handleSeo(ctx);
     return apiError(404, "not_found", "No such API route");
   },
