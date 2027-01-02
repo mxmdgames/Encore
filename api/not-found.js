@@ -21,9 +21,13 @@ async function cityEvents(env,city,request,waitUntil){
     // Lane accounting for the SEO gate: one stale/missing lane
     // must not hide a whole city, so the gate needs counts, not
     // just booleans. refreshedAtMs stays the OLDEST lane (honest
-    // banner); freshRefreshedAtMs is the oldest FRESH lane.
+    // banner); freshRefreshedAtMs is the oldest FRESH lane. A lane
+    // whose (cached or live) body is degraded answered with real
+    // events but incompletely: it counts as a partial lane, not
+    // missing — degraded bodies cache with their flag intact
+    // (lib/city-cache.js), so a partial lane can be current.
     let refreshedAtMs=null, freshRefreshedAtMs=null, stale=false, partial=false;
-    let laneTotal=0; const downLanes=new Set();
+    let laneTotal=0; const downLanes=new Set(); const partialLanes=new Set();
     const noteFreshness=(ms,isStale)=>{
       if(Number.isFinite(ms)) refreshedAtMs=refreshedAtMs==null?ms:Math.min(refreshedAtMs,ms);
       if(isStale) stale=true;
@@ -40,6 +44,8 @@ async function cityEvents(env,city,request,waitUntil){
           const fetchedMs=Date.parse(hit.body.fetchedAt??"");
           const isStale=hit.entry?!freshnessOf(hit.entry,Date.now()).fresh:false;
           if(isStale) staleLanes.push(source);
+          else if(hit.body.degraded) partialLanes.add(source);
+          if(hit.body.degraded) partial=true;
           noteFreshness(Number.isFinite(fetchedMs)?fetchedMs:hit.entry?.storedAt,isStale);
         }
         else missing.push(source);
@@ -69,8 +75,9 @@ async function cityEvents(env,city,request,waitUntil){
           const res=await sourceGet({request:new Request(`${origin}/api/source/${source}?${qs}`,{headers:request.headers}),params:{name:source},env,waitUntil});
           const body=await res.json().catch(()=>null);
           if(body?.events?.length) all.push(...body.events);
-          if(!body||body.status==="down"||body.status==="timeout"||body.degraded){ partial=true; downLanes.add(source); }
-          else if(body.stale&&!staleLanes.includes(source)) staleLanes.push(source);
+          if(!body||body.status==="down"||body.status==="timeout"){ partial=true; downLanes.add(source); }
+          else if(body.stale){ if(!staleLanes.includes(source)) staleLanes.push(source); if(body.degraded) partial=true; }
+          else if(body.degraded){ partial=true; partialLanes.add(source); /* answered with events, incompletely: partial, not missing */ }
           if(!downLanes.has(source)){
             const fetchedMs=Date.parse(body?.fetchedAt??"");
             noteFreshness(Number.isFinite(fetchedMs)?fetchedMs:Date.now(),Boolean(body?.stale));
@@ -78,8 +85,8 @@ async function cityEvents(env,city,request,waitUntil){
         }catch{ partial=true; downLanes.add(source); /* lane down: other lanes still render, labeled partial */ }
       }));
     }
-    const lanes={total:laneTotal,stale:staleLanes.length,missing:downLanes.size,
-      fresh:Math.max(0,laneTotal-staleLanes.length-downLanes.size)};
+    const lanes={total:laneTotal,stale:staleLanes.length,missing:downLanes.size,partial:partialLanes.size,
+      fresh:Math.max(0,laneTotal-staleLanes.length-downLanes.size-partialLanes.size)};
     return all.length?{events:all,refreshedAtMs,freshRefreshedAtMs,stale,partial,lanes}:null;
   }catch{ return null; }
 }
