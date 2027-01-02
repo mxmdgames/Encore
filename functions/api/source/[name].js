@@ -251,14 +251,19 @@ export async function onRequestGet({ request, params, env, now, waitUntil }) {
         cacheState: fresh ? "hit" : "stale",
         // Fresh hit: cap edge lifetime at the remaining fresh
         // window so the CDN copy cannot serve past it (then SWR
-        // for up to 1h on top). Stale serve: CACHE_STALE terms —
-        // previously this fell through to CACHE_CLEAN
-        // (s-maxage=900 + SWR=3600), re-caching a >6h-old body at
-        // the edge as fresh and suppressing the origin hits that
-        // trigger revalidation; with fetchedAt = oldest lane
-        // (min), one such lane made the whole city read stale.
+        // for up to 1h on top). A degraded hit (cached with its
+        // flag, lib/city-cache.js) keeps CACHE_DEGRADED terms —
+        // never clean terms for a partial lane. Stale serve:
+        // CACHE_STALE terms — previously this fell through to
+        // CACHE_CLEAN (s-maxage=900 + SWR=3600), re-caching a
+        // >6h-old body at the edge as fresh and suppressing the
+        // origin hits that trigger revalidation; with fetchedAt =
+        // oldest lane (min), one such lane made the whole city
+        // read stale.
         cacheControl: fresh
-          ? `public, max-age=60, s-maxage=${Math.max(0, Math.min(900, Math.floor(remainingFreshMs / 1000)))}, stale-while-revalidate=3600`
+          ? hit.body.degraded
+            ? CACHE_DEGRADED
+            : `public, max-age=60, s-maxage=${Math.max(0, Math.min(900, Math.floor(remainingFreshMs / 1000)))}, stale-while-revalidate=3600`
           : CACHE_STALE,
       });
     }
@@ -351,8 +356,9 @@ export async function onRequestGet({ request, params, env, now, waitUntil }) {
 
     const body = await getSourceEvents(name, query, { now: nowMs, env });
     const record = recordAttempt(key, body, nowMs);
-    // Populate the shared cache for the next user (clean outcomes
-    // only; silent on fault/oversize).
+    // Populate the shared cache for the next user (successful
+    // outcomes, degraded included — the flag rides the body;
+    // silent on fault/oversize).
     if (store)
       await writeCityCache(store, key, body, { source: name, query }, { nowMs });
     const retryAfterSec = record.nextRetryAt > nowMs
